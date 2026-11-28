@@ -315,6 +315,13 @@ runs:
             exit 1
         fi
 
+        # Disable KPM in SUKISU variant
+        if [[ "${{ inputs['kernel-variant'] }}" == "SUKISU" ]]; then
+            "$KERNEL_DIR/scripts/config" --file "$DEFCONFIG" --disable CONFIG_KPM \
+                && echo "✅ Disabled CONFIG_KPM" \
+                || { echo "❌ Failed to disable CONFIG_KPM"; exit 1; }
+        fi
+
     - name: FinaSU manager certificate
       if: ${{ inputs['kernel-variant'] == 'FINASU' }}
       shell: bash
