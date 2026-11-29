@@ -422,7 +422,7 @@ runs:
 
         cd "$KERNEL_DIR"
         echo "::group::Adjusting SUSFS patch for kernel compatibility..."
-        python3 "$GITHUB_ACTION_PATH/susfs-fix.py" --oneui "$ONEUI_VERSION" --patch "$KERNEL_DIR/50_add_susfs_in_gki-android13-5.15.patch"
+        # python3 "$GITHUB_ACTION_PATH/susfs-fix.py" --oneui "$ONEUI_VERSION" --patch "$KERNEL_DIR/50_add_susfs_in_gki-android13-5.15.patch"
         echo "::endgroup::"
 
         if [ "${{ inputs['kernel-variant'] }}" == 'FINASU' ]; then
