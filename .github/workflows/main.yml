@@ -162,11 +162,12 @@ jobs:
           [ "$SUKISU" = "true" ] && variants+=("SUKISU")
           [ "$BAKASU" = "true" ] && variants+=("BAKASU")
 
+          # Orden ascendente por versión de One UI
           versions=()
-          [ "$UI85" = "true" ] && versions+=("8.5")
-          [ "$UI8"  = "true" ] && versions+=("8")
-          [ "$UI7"  = "true" ] && versions+=("7")
           [ "$UI61" = "true" ] && versions+=("6.1")
+          [ "$UI7"  = "true" ] && versions+=("7")
+          [ "$UI8"  = "true" ] && versions+=("8")
+          [ "$UI85" = "true" ] && versions+=("8.5")
 
           to_json() { [ "$#" -eq 0 ] && echo '[]' || printf '%s\n' "$@" | jq -R . | jq -sc .; }
 
@@ -236,6 +237,7 @@ jobs:
       contents: write
     strategy:
       fail-fast: false
+      max-parallel: 1   # sube los releases uno por uno, en orden ascendente
       matrix:
         oneui: ${{ fromJSON(needs.prepare.outputs.oneui) }}
     steps:
