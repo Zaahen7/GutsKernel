@@ -69,10 +69,10 @@ runs:
         BAKASU_REPO: "https://github.com/Baka-SU/BakaSU"
         FINASU_REPO: "https://github.com/LyraVoid/FinaSU"
         # Custom KernelSU commit (Works for all KSU variant except SUKISU)
-        CUSTOM_KSU_COMMIT: ""
+        CUSTOM_KSU_COMMIT: "57f6030c8d4c8b3f11642bfaf279d99570e7aaec"
         # SUKISU Custom Commits (empty = latest commit of each branch)
-        SUKISU_MAIN_COMMIT: "aa2344a5f1d529b82ae675a62f666de9eccaacab"
-        SUKISU_BUILTIN_COMMIT: "57f6030c8d4c8b3f11642bfaf279d99570e7aaec"
+        SUKISU_MAIN_COMMIT: ""
+        SUKISU_BUILTIN_COMMIT: ""
       run: |
         set -euo pipefail
         source "$GITHUB_ACTION_PATH/action-helpers.sh" # loads kconfig, sync_repo, apply_patch, latest_commit
@@ -106,7 +106,7 @@ runs:
 
         if [ "$VARIANT" == "SUKISU" ]; then
           # main = base tree (HEAD stays here, it defines the version count)
-          if [ -n "$SUKISU_MAIN_COMMIT" ]; then
+          if [ -n "${SUKISU_MAIN_COMMIT:-}" ]; then
             MAIN_SHA="$SUKISU_MAIN_COMMIT"
             echo "Using custom SUKISU main commit: $MAIN_SHA"
           else
@@ -118,8 +118,8 @@ runs:
           # builtin = files overlaid on top of main (only needed with SUSFS)
           BUILTIN_SHA=""
           if [ "$ENABLE_SUSFS" == "true" ]; then
-            if [ -n "$SUKISU_BUILTIN_COMMIT" ]; then
-              BUILTIN_SHA="$SUKISU_BUILTIN_COMMIT"
+            if [ -n "${SUKISU_BUILTIN_COMMIT:-}" ]; then
+              BUILTIN_SHA="${SUKISU_BUILTIN_COMMIT}"
               echo "Using custom SUKISU builtin commit: $BUILTIN_SHA"
             else
               BUILTIN_SHA=$(latest_commit "$REPO" "builtin") || exit 1
@@ -129,7 +129,7 @@ runs:
             echo "::group::Files overlaid from builtin"
             git -C "$KSU_DIR" status --short
             echo "::endgroup::"
-          elif [ -n "$SUKISU_BUILTIN_COMMIT" ]; then
+          elif [ -n "${SUKISU_BUILTIN_COMMIT:-}" ]; then
             echo "::warning::SUKISU_BUILTIN_COMMIT is set but SUSFS is disabled, ignoring it."
           fi
 
@@ -138,7 +138,7 @@ runs:
             echo "SUKISU_BUILTIN_SHA=$BUILTIN_SHA" >> "$GITHUB_ENV"
           fi
         else
-          if [ -n "$CUSTOM_KSU_COMMIT" ]; then
+          if [ -n "${CUSTOM_KSU_COMMIT:-}" ]; then
             SHA="$CUSTOM_KSU_COMMIT"
             echo "Using custom $VARIANT commit: $SHA"
           elif [ "$USE_TAG" == "true" ]; then
