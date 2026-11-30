@@ -20,14 +20,36 @@ kconfig() {
 # sync_repo <repo-url> <dir>
 # Clones the repo if missing, otherwise discards local changes, then fetches
 # all branches and tags. Leaves HEAD untouched (the caller checks out a commit).
+# Fails instead of hanging: 10 min hard limit per git operation, and abort if the
+# transfer stays below 1 KB/s for 60 s.
 sync_repo() {
     local repo="$1" dir="$2"
+    local git_net=(-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
+    local t0
+
+    export GIT_TERMINAL_PROMPT=0
+
     if [ ! -d "$dir/.git" ]; then
-        git clone -q "$repo" "$dir"
+        echo "Cloning $repo ..."
+        t0=$SECONDS
+        if ! timeout 600 git "${git_net[@]}" clone "$repo" "$dir"; then
+            echo "❌ Failed to clone $repo (error or timeout)"
+            return 1
+        fi
+        echo "Clone took $((SECONDS - t0))s"
     fi
+
     git -C "$dir" reset --hard -q
     git -C "$dir" clean -fdq
-    git -C "$dir" fetch -q origin --tags
+
+    echo "Fetching $repo ..."
+    t0=$SECONDS
+    if ! timeout 600 git -C "$dir" "${git_net[@]}" fetch origin --tags; then
+        echo "❌ Failed to fetch $repo (error or timeout)"
+        return 1
+    fi
+    echo "Fetch took $((SECONDS - t0))s"
+    echo "Repo synced: $dir"
 }
 
 # apply_patch <patch-file>
