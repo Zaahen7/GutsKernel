@@ -131,13 +131,16 @@ runs:
         echo "KSU_DIR=$KSU_DIR" >> "$GITHUB_ENV"
         echo "✅ $NAME installed successfully."
 
-        echo "::group::Disable Samsung KSU-related security restrictions"
-        kconfig disable \
-          CONFIG_KSU_SAMSUNG_KDP \
-          CONFIG_KSU_SAMSUNG_RKP \
-          CONFIG_KSU_SAMSUNG_DEFEX \
-          CONFIG_KSU_SAMSUNG_NO_PATCH_TEXT
-        echo "::endgroup::"
+        # Samsung KSU-related options only exist in KernelSU-Next
+        if [ "$VARIANT" == "KSUN" ]; then
+          echo "::group::Disable Samsung KSU-related security restrictions"
+          kconfig disable \
+            CONFIG_KSU_SAMSUNG_KDP \
+            CONFIG_KSU_SAMSUNG_RKP \
+            CONFIG_KSU_SAMSUNG_DEFEX \
+            CONFIG_KSU_SAMSUNG_NO_PATCH_TEXT
+          echo "::endgroup::"
+        fi
 
         kconfig enable CONFIG_KSU
 
