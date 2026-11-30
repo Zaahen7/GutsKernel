@@ -22,25 +22,26 @@ inputs:
     description: "Add VFS support for selected MetaModule"
   battery-tweak:
     description: "EXPERIMENTAL battery tweak"
-    
+
 runs:
   using: composite
   steps:
     - name: Disable Defconfig Check
       shell: bash
       run: |
-        if sed -i 's/check_defconfig//' "$KERNEL_DIR/build.config.gki"; then
-          echo "✅ Disabled"
-        else
-          echo "❌ Failed to modify build.config.gki"
-          exit 1
-        fi
+        set -euo pipefail
+        sed -i 's/check_defconfig//' "$KERNEL_DIR/build.config.gki" \
+          || { echo "❌ Failed to modify build.config.gki"; exit 1; }
+        echo "✅ Disabled"
 
     - name: Disable Samsung security features
       if: ${{ inputs['disable-securities'] == 'true' }}
       shell: bash
       run: |
-        for config in \
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+
+        kconfig disable \
           CONFIG_UH \
           CONFIG_UH_RKP \
           CONFIG_UH_LKMAUTH \
@@ -54,272 +55,135 @@ runs:
           CONFIG_SECURITY_DEFEX \
           CONFIG_FIVE \
           CONFIG_PROCA
-        do
-          if "$KERNEL_DIR/scripts/config" --file "$DEFCONFIG" --disable "$config"; then
-            echo "✅ Disabled $config"
-          else
-            echo "❌ Failed: $config"
-            exit 1
-          fi
-        done
-        
+
     - name: Install ${{ inputs['kernel-variant'] }}
       if: ${{ inputs['kernel-variant'] != 'CLEAN' }}
       shell: bash
       env:
+        VARIANT: ${{ inputs['kernel-variant'] }}
+        ENABLE_SUSFS: ${{ inputs['enable-susfs'] }}
         KSU_REPO: "https://github.com/tiann/KernelSU"
         KSUN_REPO: "https://github.com/KernelSU-Next/KernelSU-Next"
         KSUN_SUSFS_REPO: "https://github.com/pershoot/KernelSU-Next"
         SUKISU_REPO: "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
         BAKASU_REPO: "https://github.com/Baka-SU/BakaSU"
         FINASU_REPO: "https://github.com/LyraVoid/FinaSU"
-        # Custom KernelSU commit (Works for all KSU variant used here)
+        # Custom KernelSU commit (Works for all KSU variant except SUKISU)
         CUSTOM_KSU_COMMIT: "57f6030c8d4c8b3f11642bfaf279d99570e7aaec"
-      run: | 
+        # SUKISU Custom Commits (empty = latest commit of each branch)
+        SUKISU_MAIN_COMMIT: ""
+        SUKISU_BUILTIN_COMMIT: ""
+      run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/latest-commit-hash.sh" # loads latest_commit function
-        
-        cd "$KERNEL_DIR"
+        source "$GITHUB_ACTION_PATH/action-helpers.sh" # loads kconfig, sync_repo, apply_patch, latest_commit
+
         DRIVER_DIR="$KERNEL_DIR/drivers"
-        DRIVER_MAKEFILE="$DRIVER_DIR/Makefile"
-        DRIVER_KCONFIG="$DRIVER_DIR/Kconfig"
-        
-        case "${{ inputs['kernel-variant'] }}" in
+
+        # Per-variant settings: repo, local dir, branch and how the default commit is chosen
+        USE_TAG=false
+        case "$VARIANT" in
           KSU)
-            # Clone KernelSU
-            if [ ! -d "$KERNEL_DIR/KernelSU" ]; then
-                git clone "$KSU_REPO" "$KERNEL_DIR/KernelSU"
-            fi
-
-            # Update repository
-            cd "$KERNEL_DIR/KernelSU"
-            git stash
-            git fetch origin --tags
-            git checkout main
-            git pull --ff-only origin main
-
-            # Check Custom KSU Commit or get latest TAG commit SHA
-            if [ -n "$CUSTOM_KSU_COMMIT" ]; then
-                KSU_SHA="$CUSTOM_KSU_COMMIT"
-                echo "Using custom KSU commit: $CUSTOM_KSU_COMMIT"
-            else
-                KSU_TAG=$(git describe --abbrev=0 --tags)
-                KSU_SHA=$(git rev-list -n 1 "$KSU_TAG")
-                echo "KSU commit used: $KSU_SHA"
-            fi
-            git checkout "$KSU_SHA"
-
-            # Create drivers symbolic link
-            ln -sf "$(realpath --relative-to="$DRIVER_DIR" "$KERNEL_DIR/KernelSU/kernel")" "$DRIVER_DIR/kernelsu"
-
-            # Modify Drivers Makefile
-            if ! grep -q "kernelsu" "$DRIVER_MAKEFILE"; then
-                printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$DRIVER_MAKEFILE"
-            fi
-
-            # Modify Drivers Kconfig
-            if ! grep -q 'source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG"; then
-                sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG"
-            fi
-
-            echo "${{ inputs['kernel-variant'] }}_SHA=$KSU_SHA" >> "$GITHUB_ENV"
-            echo "✅ KernelSU installed successfully."
-            ;;
+            NAME="KernelSU"; REPO="$KSU_REPO"; DIR="KernelSU"; BRANCH="main"; USE_TAG=true ;;
           KSUN)
-            if [ "${{ inputs['enable-susfs'] }}" == 'true' ]; then
-                KSUN_REPO_URL="$KSUN_SUSFS_REPO"
-                KSUN_BRANCH="dev-susfs"
+            NAME="KernelSU-Next"; DIR="KernelSU-Next"
+            if [ "$ENABLE_SUSFS" == "true" ]; then
+              REPO="$KSUN_SUSFS_REPO"; BRANCH="dev-susfs"
             else
-                KSUN_REPO_URL="$KSUN_REPO"
-                KSUN_BRANCH="dev"
-            fi
-
-            # Clone repository
-            if [ ! -d "$KERNEL_DIR/KernelSU-Next" ]; then
-                git clone "$KSUN_REPO_URL" "$KERNEL_DIR/KernelSU-Next"
-            fi
-
-            # Update repository
-            cd "$KERNEL_DIR/KernelSU-Next"
-            git stash
-            git fetch origin
-
-            # Check Custom KSU Commit or get latest commit SHA
-            if [ -n "$CUSTOM_KSU_COMMIT" ]; then
-                KSUN_SHA="$CUSTOM_KSU_COMMIT"
-                echo "Using custom KSUN commit: $CUSTOM_KSU_COMMIT"
-            else
-                KSUN_SHA=$(latest_commit "$KSUN_REPO_URL" "$KSUN_BRANCH") || exit 1
-                echo "KSUN commit used: $KSUN_SHA"
-            fi
-            git checkout "$KSUN_SHA"
-
-            # Create drivers symbolic link
-            ln -sf "$(realpath --relative-to="$DRIVER_DIR" "$KERNEL_DIR/KernelSU-Next/kernel")" "$DRIVER_DIR/kernelsu"
-
-            # Modify Drivers Makefile
-            if ! grep -q "kernelsu" "$DRIVER_MAKEFILE"; then
-                printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$DRIVER_MAKEFILE"
-            fi
-
-            # Modify Drivers Kconfig
-            if ! grep -q 'source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG"; then
-                sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG"
-            fi
-
-            echo "${{ inputs['kernel-variant'] }}_SHA=$KSUN_SHA" >> "$GITHUB_ENV"
-            echo "✅ KernelSU-Next installed successfully."
-            ;;
+              REPO="$KSUN_REPO"; BRANCH="dev"
+            fi ;;
           SUKISU)
-            if [ "${{ inputs['enable-susfs'] }}" == 'true' ]; then
-                SUKISU_BRANCH="builtin"
-            else
-                SUKISU_BRANCH="main"
-            fi
-          
-            # Clone SUKISU
-            if [ ! -d "$KERNEL_DIR/KernelSU" ]; then
-                git clone "$SUKISU_REPO" "$KERNEL_DIR/KernelSU"
-            fi
-
-            # Update repository
-            cd "$KERNEL_DIR/KernelSU"
-            git stash
-            git fetch origin
-
-            # Check Custom KSU Commit or get latest commit SHA
-            if [ -n "$CUSTOM_KSU_COMMIT" ]; then
-                SUKISU_SHA="$CUSTOM_KSU_COMMIT"
-                echo "Using custom SUKISU commit: $CUSTOM_KSU_COMMIT"
-            else
-                SUKISU_SHA=$(latest_commit "$SUKISU_REPO" $SUKISU_BRANCH) || exit 1
-                echo "SUKISU commit used: $SUKISU_SHA"
-            fi
-            git checkout "$SUKISU_SHA"
-
-            # Create drivers symbolic link
-            ln -sf "$(realpath --relative-to="$DRIVER_DIR" "$KERNEL_DIR/KernelSU/kernel")" "$DRIVER_DIR/kernelsu"
-
-            # Modify Drivers Makefile
-            if ! grep -q "kernelsu" "$DRIVER_MAKEFILE"; then
-                printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$DRIVER_MAKEFILE"
-            fi
-
-            # Modify Drivers Kconfig
-            if ! grep -q 'source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG"; then
-                sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG"
-            fi
-
-            echo "${{ inputs['kernel-variant'] }}_SHA=$SUKISU_SHA" >> "$GITHUB_ENV"
-            echo "✅ SukiSU installed successfully."
-            ;;
+            NAME="SukiSU"; REPO="$SUKISU_REPO"; DIR="KernelSU"; BRANCH="main" ;;
           BAKASU)
-            # Clone BakaSU
-            if [ ! -d "$KERNEL_DIR/KernelSU" ]; then
-                git clone "$BAKASU_REPO" "$KERNEL_DIR/KernelSU"
-            fi
-
-            # Update repository
-            cd "$KERNEL_DIR/KernelSU"
-            git stash
-            git fetch origin
-
-            # Check Custom KSU Commit or get latest commit SHA
-            if [ -n "$CUSTOM_KSU_COMMIT" ]; then
-                BAKASU_SHA="$CUSTOM_KSU_COMMIT"
-                echo "Using custom BAKASU commit: $CUSTOM_KSU_COMMIT"
-            else
-                BAKASU_SHA=$(latest_commit "$BAKASU_REPO" "main") || exit 1
-                echo "BAKASU commit used: $BAKASU_SHA"
-            fi
-            git checkout "$BAKASU_SHA"
-
-            # Create drivers symbolic link
-            ln -sf "$(realpath --relative-to="$DRIVER_DIR" "$KERNEL_DIR/KernelSU/kernel")" "$DRIVER_DIR/kernelsu"
-
-            # Modify Drivers Makefile
-            if ! grep -q "kernelsu" "$DRIVER_MAKEFILE"; then
-                printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$DRIVER_MAKEFILE"
-            fi
-
-            # Modify Drivers Kconfig
-            if ! grep -q 'source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG"; then
-                sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG"
-            fi
-
-            echo "${{ inputs['kernel-variant'] }}_SHA=$BAKASU_SHA" >> "$GITHUB_ENV"
-            echo "✅ BakaSU installed successfully."
-            ;;
+            NAME="BakaSU"; REPO="$BAKASU_REPO"; DIR="KernelSU"; BRANCH="main" ;;
           FINASU)
-            # Clone FinaSU
-            if [ ! -d "$KERNEL_DIR/FinaSU" ]; then
-                git clone "$FINASU_REPO" "$KERNEL_DIR/FinaSU"
-            fi
-
-            # Update repository
-            cd "$KERNEL_DIR/FinaSU"
-            git stash
-            git fetch origin --tags
-            git checkout master
-            git pull --ff-only origin master
-
-            # Get latest stable tag and SHA
-            if [ -n "$CUSTOM_KSU_COMMIT" ]; then
-                FINASU_SHA="$CUSTOM_KSU_COMMIT"
-                echo "Using custom FINASU commit: $CUSTOM_KSU_COMMIT"
-            else
-                FINASU_TAG=$(git describe --abbrev=0 --tags)
-                FINASU_SHA=$(git rev-list -n 1 "$FINASU_TAG")
-                echo "FINASU commit used: $FINASU_SHA"
-            fi
-            git checkout "$FINASU_SHA"
-
-            # Create drivers symbolic link
-            ln -sf "$(realpath --relative-to="$DRIVER_DIR" "$KERNEL_DIR/FinaSU/kernel")" "$DRIVER_DIR/kernelsu"
-
-            # Modify Drivers Makefile
-            if ! grep -q "kernelsu" "$DRIVER_MAKEFILE"; then
-                printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$DRIVER_MAKEFILE"
-            fi
-
-            # Modify Drivers Kconfig
-            if ! grep -q 'source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG"; then
-                sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG"
-            fi
-
-            echo "${{ inputs['kernel-variant'] }}_SHA=$FINASU_SHA" >> "$GITHUB_ENV"
-            echo "✅ FinaSU installed successfully."
-            ;;
+            NAME="FinaSU"; REPO="$FINASU_REPO"; DIR="FinaSU"; BRANCH="master"; USE_TAG=true ;;
+          *)
+            echo "::error::Unknown variant: $VARIANT"; exit 1 ;;
         esac
 
+        KSU_DIR="$KERNEL_DIR/$DIR"
+        sync_repo "$REPO" "$KSU_DIR"
+
+        if [ "$VARIANT" == "SUKISU" ]; then
+          # main = base tree (HEAD stays here, it defines the version count)
+          if [ -n "$SUKISU_MAIN_COMMIT" ]; then
+            MAIN_SHA="$SUKISU_MAIN_COMMIT"
+            echo "Using custom SUKISU main commit: $MAIN_SHA"
+          else
+            MAIN_SHA=$(latest_commit "$REPO" "main") || exit 1
+            echo "SUKISU main commit used: $MAIN_SHA"
+          fi
+          git -C "$KSU_DIR" checkout -qf "$MAIN_SHA"
+
+          # builtin = files overlaid on top of main (only needed with SUSFS)
+          BUILTIN_SHA=""
+          if [ "$ENABLE_SUSFS" == "true" ]; then
+            if [ -n "$SUKISU_BUILTIN_COMMIT" ]; then
+              BUILTIN_SHA="$SUKISU_BUILTIN_COMMIT"
+              echo "Using custom SUKISU builtin commit: $BUILTIN_SHA"
+            else
+              BUILTIN_SHA=$(latest_commit "$REPO" "builtin") || exit 1
+              echo "SUKISU builtin commit used: $BUILTIN_SHA"
+            fi
+            git -C "$KSU_DIR" checkout "$BUILTIN_SHA" -- .
+            echo "::group::Files overlaid from builtin"
+            git -C "$KSU_DIR" status --short
+            echo "::endgroup::"
+          elif [ -n "$SUKISU_BUILTIN_COMMIT" ]; then
+            echo "::warning::SUKISU_BUILTIN_COMMIT is set but SUSFS is disabled, ignoring it."
+          fi
+
+          echo "SUKISU_MAIN_SHA=$MAIN_SHA" >> "$GITHUB_ENV"
+          if [ -n "$BUILTIN_SHA" ]; then
+            echo "SUKISU_BUILTIN_SHA=$BUILTIN_SHA" >> "$GITHUB_ENV"
+          fi
+        else
+          if [ -n "$CUSTOM_KSU_COMMIT" ]; then
+            SHA="$CUSTOM_KSU_COMMIT"
+            echo "Using custom $VARIANT commit: $SHA"
+          elif [ "$USE_TAG" == "true" ]; then
+            TAG=$(git -C "$KSU_DIR" describe --abbrev=0 --tags "origin/$BRANCH")
+            SHA=$(git -C "$KSU_DIR" rev-list -n 1 "$TAG")
+            echo "$VARIANT commit used (tag $TAG): $SHA"
+          else
+            SHA=$(latest_commit "$REPO" "$BRANCH") || exit 1
+            echo "$VARIANT commit used: $SHA"
+          fi
+          git -C "$KSU_DIR" checkout -qf "$SHA"
+
+          echo "${VARIANT}_SHA=$SHA" >> "$GITHUB_ENV"
+        fi
+
+        # Create drivers symbolic link
+        ln -sf "$(realpath --relative-to="$DRIVER_DIR" "$KSU_DIR/kernel")" "$DRIVER_DIR/kernelsu"
+
+        # Modify Drivers Makefile
+        if ! grep -q "kernelsu" "$DRIVER_DIR/Makefile"; then
+          printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$DRIVER_DIR/Makefile"
+        fi
+
+        # Modify Drivers Kconfig
+        if ! grep -q 'source "drivers/kernelsu/Kconfig"' "$DRIVER_DIR/Kconfig"; then
+          sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' "$DRIVER_DIR/Kconfig"
+        fi
+
+        # Shared with the following steps
+        echo "KSU_DIR=$KSU_DIR" >> "$GITHUB_ENV"
+        echo "✅ $NAME installed successfully."
+
         echo "::group::Disable Samsung KSU-related security restrictions"
-        for config in \
+        kconfig disable \
           CONFIG_KSU_SAMSUNG_KDP \
           CONFIG_KSU_SAMSUNG_RKP \
           CONFIG_KSU_SAMSUNG_DEFEX \
           CONFIG_KSU_SAMSUNG_NO_PATCH_TEXT
-        do
-          if "$KERNEL_DIR/scripts/config" --file "$DEFCONFIG" --disable "$config"; then
-            echo "✅ Disabled $config"
-          else
-            echo "❌ Failed: $config"
-            exit 1
-          fi
-        done
         echo "::endgroup::"
 
-        if "$KERNEL_DIR/scripts/config" --file "$DEFCONFIG" --enable CONFIG_KSU; then
-            echo "✅ Enabled CONFIG_KSU"
-        else
-            echo "❌ Failed: CONFIG_KSU"
-            exit 1
-        fi
+        kconfig enable CONFIG_KSU
 
         # Disable KPM in SUKISU variant
-        if [[ "${{ inputs['kernel-variant'] }}" == "SUKISU" ]]; then
-            "$KERNEL_DIR/scripts/config" --file "$DEFCONFIG" --disable CONFIG_KPM \
-                && echo "✅ Disabled CONFIG_KPM" \
-                || { echo "❌ Failed to disable CONFIG_KPM"; exit 1; }
+        if [ "$VARIANT" == "SUKISU" ]; then
+          kconfig disable CONFIG_KPM
         fi
 
     - name: FinaSU manager certificate
@@ -329,39 +193,35 @@ runs:
         GH_TOKEN: ${{ github.token }}   # Optional
       run: |
         set -euo pipefail
-        python3 "$GITHUB_ACTION_PATH/extract-finasu-manager-cert.py" --ksu-dir "$KERNEL_DIR/FinaSU"
-        
+        python3 "$GITHUB_ACTION_PATH/extract-finasu-manager-cert.py" --ksu-dir "$KSU_DIR"
+
     - name: Calculate ${{ inputs['kernel-variant'] }} Version
       if: ${{ inputs['kernel-variant'] != 'CLEAN' }}
       shell: bash
+      env:
+        VARIANT: ${{ inputs['kernel-variant'] }}
       run: |
         set -euo pipefail
-        
-        case "${{ inputs['kernel-variant'] }}" in
-          KSU|SUKISU|BAKASU) KSU_DIR="$KERNEL_DIR/KernelSU" ;;
-          KSUN)       KSU_DIR="$KERNEL_DIR/KernelSU-Next" ;;
-          FINASU)     KSU_DIR="$KERNEL_DIR/FinaSU" ;;
-        esac
-        
-        VERSION_OFFSET=30000
-        [[ "${{ inputs['kernel-variant'] }}" == "BAKASU" ]] && VERSION_OFFSET=30700
-        
-        KSU_COMMIT_COUNT=$(git -C "$KSU_DIR" rev-list --count HEAD)
-        
-        if [[ "${{ inputs['kernel-variant'] }}" == "SUKISU" ]]; then
-          KSU_COMMIT_COUNT=$(git -C "$KSU_DIR" rev-list --count refs/remotes/origin/main)
-          KSU_VERSION=$((VERSION_OFFSET + KSU_COMMIT_COUNT + 996))
-        else
-          KSU_VERSION=$((VERSION_OFFSET + KSU_COMMIT_COUNT))
-        fi
 
-        echo "${{ inputs['kernel-variant'] }}_VERSION=$KSU_VERSION"
-        echo "${{ inputs['kernel-variant'] }}_VERSION=$KSU_VERSION" >> "$GITHUB_ENV"
-        
+        # HEAD is the (main) commit checked out in the install step
+        VERSION_OFFSET=30000
+        case "$VARIANT" in
+          BAKASU) VERSION_OFFSET=30700 ;;
+          SUKISU) VERSION_OFFSET=30996 ;;  # 30000 + 996
+        esac
+
+        KSU_COMMIT_COUNT=$(git -C "$KSU_DIR" rev-list --count HEAD)
+        KSU_VERSION=$((VERSION_OFFSET + KSU_COMMIT_COUNT))
+
+        echo "Commit count: $KSU_COMMIT_COUNT"
+        echo "${VARIANT}_VERSION=$KSU_VERSION"
+        echo "${VARIANT}_VERSION=$KSU_VERSION" >> "$GITHUB_ENV"
+
     - name: Enable SUSFS
       if: ${{ inputs['kernel-variant'] != 'CLEAN' && inputs['enable-susfs'] == 'true' }}
       shell: bash
       env:
+        VARIANT: ${{ inputs['kernel-variant'] }}
         SUSFS_DIR: "${{ github.workspace }}/susfs4ksu"
         SUSFS_REPO: "https://gitlab.com/simonpunk/susfs4ksu"
         SUSFS_BRANCH: "gki-android13-5.15"
@@ -371,224 +231,168 @@ runs:
         CUSTOM_SUSFS_COMMIT: "8b02ad4203a915c9f938957ba3b0394365a89fc8"
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/latest-commit-hash.sh" # loads latest_commit function
+        source "$GITHUB_ACTION_PATH/action-helpers.sh"
 
-        if [ "${{ inputs['kernel-variant'] }}" == 'KSU' ]; then
+        SUSFS_PATCH="50_add_susfs_in_gki-android13-5.15.patch"
+
+        if [ -n "$CUSTOM_SUSFS_COMMIT" ]; then
+          SUSFS_SHA="$CUSTOM_SUSFS_COMMIT"
+          echo "Using custom SUSFS commit: $SUSFS_SHA"
+        elif [ "$VARIANT" == "KSU" ]; then
           SUSFS_SHA="$KSU_SUSFS_STABLECOMMIT"
           echo "KSU variant detected. Using stable SUSFS commit: $SUSFS_SHA"
         else
           SUSFS_SHA=$(latest_commit "$SUSFS_REPO" "$SUSFS_BRANCH") || exit 1
-          echo "${{ inputs['kernel-variant'] }} variant detected. Using latest SUSFS commit: $SUSFS_SHA"
-        fi
-        
-        if [ -n "$CUSTOM_SUSFS_COMMIT" ]; then
-            SUSFS_SHA="$CUSTOM_SUSFS_COMMIT"
-            echo "Using custom SUSFS commit: $SUSFS_SHA"
+          echo "$VARIANT variant detected. Using latest SUSFS commit: $SUSFS_SHA"
         fi
 
-        # Clone SUSFS repo
-        if [ ! -d "$SUSFS_DIR" ]; then
-            git clone "$SUSFS_REPO" "$SUSFS_DIR"
+        sync_repo "$SUSFS_REPO" "$SUSFS_DIR"
+        git -C "$SUSFS_DIR" checkout -qf "$SUSFS_SHA"
+
+        # Apply a SUSFS patch; on failure dump the .rej files and abort
+        apply_susfs_patch() { # <patch-file> <label>
+          local status=0
+          patch -p1 < "$1" || status=$?
+          echo "$(basename "$1") ended code: $status"
+
+          if [ "$status" -ne 0 ]; then
+            echo "::group::Archivos .rej"
+            show_rej_files "$KERNEL_DIR"
+            echo "::endgroup::"
+            echo "::error::$2 patch failed, review the .rej files above."
+            exit 1
+          fi
+        }
+
+        if [ "$VARIANT" == "KSU" ]; then
+          cp "$SUSFS_DIR/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" "$KSU_DIR"
+          cd "$KSU_DIR"
+          apply_susfs_patch "10_enable_susfs_for_ksu.patch" "KSU"
         fi
 
-        # Update repository
-        cd "$SUSFS_DIR"
-        git stash
-        git fetch origin
-
-        # Checkout SUSFS commit
-        git checkout "$SUSFS_SHA"
-
-        if [ "${{ inputs['kernel-variant'] }}" == 'KSU' ]; then
-            cp "$SUSFS_DIR/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" "$KERNEL_DIR/KernelSU"
-            cd "$KERNEL_DIR/KernelSU"
-            KSU_PATCH_STATUS=0
-            patch -p1 < "10_enable_susfs_for_ksu.patch" || KSU_PATCH_STATUS=$?
-            echo "10_enable_susfs_for_ksu.patch ended code: $KSU_PATCH_STATUS"
-
-            if [ "$KSU_PATCH_STATUS" -ne 0 ]; then
-                echo "::group::Archivos .rej"
-                python3 "$GITHUB_ACTION_PATH/rej-files-check.py" "$KERNEL_DIR"
-                echo "::endgroup::"
-                
-                echo "::error::KSU patch failed, review the .rej files above."
-                exit 1
-            fi
-        fi
-        
         cp "$SUSFS_DIR/kernel_patches/fs/"*.c "$KERNEL_DIR/fs/" && echo "Copied SUSFS .c files successfully"
         cp "$SUSFS_DIR/kernel_patches/include/linux/"*.h "$KERNEL_DIR/include/linux/" && echo "Copied SUSFS .h files successfully"
-        cp "$SUSFS_DIR/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch" "$KERNEL_DIR" && echo "Copied SUSFS patch successfully"
+        cp "$SUSFS_DIR/kernel_patches/$SUSFS_PATCH" "$KERNEL_DIR" && echo "Copied SUSFS patch successfully"
 
         cd "$KERNEL_DIR"
         echo "::group::Adjusting SUSFS patch for kernel compatibility..."
-        python3 "$GITHUB_ACTION_PATH/susfs-fix.py" --oneui "$ONEUI_VERSION" --patch "$KERNEL_DIR/50_add_susfs_in_gki-android13-5.15.patch"
+        python3 "$GITHUB_ACTION_PATH/susfs-fix.py" --oneui "$ONEUI_VERSION" --patch "$KERNEL_DIR/$SUSFS_PATCH"
         echo "::endgroup::"
 
-        if [ "${{ inputs['kernel-variant'] }}" == 'FINASU' ]; then
+        if [ "$VARIANT" == "FINASU" ]; then
           echo "::group::FinaSU: pre-patch verification and normalization"
           bash "$GITHUB_ACTION_PATH/finasu-susfs-fix.sh" pre
           echo "::endgroup::"
         fi
-        
-        PATCH_STATUS=0
-        patch -p1 < "50_add_susfs_in_gki-android13-5.15.patch" || PATCH_STATUS=$?
-        echo "50_add_susfs_in_gki-android13-5.15.patch ended code: $PATCH_STATUS"
-        
-        if [ "$PATCH_STATUS" -ne 0 ]; then
-            echo "::group::Archivos .rej"
-            python3 "$GITHUB_ACTION_PATH/rej-files-check.py" "$KERNEL_DIR"
-            echo "::endgroup::"
-            
-            echo "::error::SUSFS patch failed, Review the .rej files above."
-            exit 1
-        fi
 
-        if [ "${{ inputs['kernel-variant'] }}" == 'FINASU' ]; then
-            echo "::group::FinaSU: post-patch fixes"
-            bash "$GITHUB_ACTION_PATH/finasu-susfs-fix.sh" post
-            echo "::endgroup::"
+        apply_susfs_patch "$SUSFS_PATCH" "SUSFS"
 
-            echo "::group::FinaSU: SUSFS configuration"
-            bash "$GITHUB_ACTION_PATH/finasu-susfs-fix.sh" config
-            echo "::endgroup::"
-        elif "$KERNEL_DIR/scripts/config" --file "$DEFCONFIG" --enable CONFIG_KSU_SUSFS; then
-            echo "✅ Enabled CONFIG_KSU_SUSFS"
+        if [ "$VARIANT" == "FINASU" ]; then
+          echo "::group::FinaSU: post-patch fixes"
+          bash "$GITHUB_ACTION_PATH/finasu-susfs-fix.sh" post
+          echo "::endgroup::"
+
+          echo "::group::FinaSU: SUSFS configuration"
+          bash "$GITHUB_ACTION_PATH/finasu-susfs-fix.sh" config
+          echo "::endgroup::"
         else
-            echo "❌ Failed: CONFIG_KSU_SUSFS"
-            exit 1
+          kconfig enable CONFIG_KSU_SUSFS
         fi
 
         echo "SUSFS_SHA=$SUSFS_SHA" >> "$GITHUB_ENV"
         echo "✅ SUSFS installed successfully."
-        
+
     - name: Apply Kernel Optimization Patches
       if: ${{ inputs['apply-kpatches'] == 'true' }}
       shell: bash
       env:
         KPATCHES_DIR: ${{ github.workspace }}/patches
       run: |
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+
         cd "$KERNEL_DIR"
         for patch in "$KPATCHES_DIR"/*.patch; do
           echo "Applying patch: $(basename "$patch")"
-        
-          if patch -p1 < "$patch"; then
-            echo "✅ Successfully applied: $(basename "$patch")"
-          else
-            echo "❌ Failed to apply: $(basename "$patch")"
-            exit 1
-          fi
+          apply_patch "$patch"
         done
-        
+
     - name: Enable Baseband Guard
       if: ${{ inputs['enable-bbg'] == 'true' }}
       shell: bash
       env:
         BBG_DIR: "${{ env.KERNEL_DIR }}/Baseband-guard"
         BBG_REPO: "https://github.com/vc-teahouse/Baseband-guard"
-        BBG_BRANCH: "main"
       run: |
         set -euo pipefail
-        
-        # Clone repository
-        if [ ! -d "$BBG_DIR" ]; then
-            git clone "$BBG_REPO" "$BBG_DIR"
-        fi
-        
-        # Update repository and tags
-        git -C "$BBG_DIR" fetch origin --tags
-        
+        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+
+        sync_repo "$BBG_REPO" "$BBG_DIR"
+
         # Get latest tag and its SHA
         BBG_TAG=$(git -C "$BBG_DIR" describe --tags --abbrev=0 origin/main)
         BBG_SHA=$(git -C "$BBG_DIR" rev-list -n 1 "$BBG_TAG")
-                
+
         # Run setup script from kernel root
         cd "$KERNEL_DIR"
         bash "$BBG_DIR/setup.sh" "$BBG_SHA"
-        
-        # Enable Baseband Guard
-        if "$KERNEL_DIR/scripts/config" --file "$DEFCONFIG" --enable CONFIG_BBG; then
-            echo "✅ Enabled CONFIG_BBG"
-        else
-            echo "❌ Failed: CONFIG_BBG"
-            exit 1
-        fi
-        
+
+        kconfig enable CONFIG_BBG
+
         # Update LSM configuration
         sed -i '/^CONFIG_LSM=/ s/"$/,baseband_guard"/' "$DEFCONFIG"
         sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
-        
+
         echo "CONFIG_LSM after enabling BBG:"
         grep '^CONFIG_LSM=' "$DEFCONFIG"
 
         echo "BBG_SHA=$BBG_SHA" >> "$GITHUB_ENV"
         echo "✅ Baseband Guard enabled successfully."
-        
+
     - name: Enable more NET schedulers
-      if: ${{ inputs.enable-netsch == 'true' }}
+      if: ${{ inputs['enable-netsch'] == 'true' }}
       shell: bash
       run: |
-        for config in \
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+
+        kconfig enable \
           CONFIG_NET_SCH_FQ \
           CONFIG_NET_SCH_FQ_CODEL \
           CONFIG_NET_SCH_PIE \
           CONFIG_NET_SCH_FQ_PIE \
           CONFIG_NET_SCH_CAKE
-        do
-          if "$KERNEL_DIR/scripts/config" --file "$DEFCONFIG" --enable "$config"; then
-            echo "✅ Enabled $config"
-          else
-            echo "❌ Failed: $config"
-            exit 1
-          fi
-        done
-        
+
     - name: Enable BBR & BBRv3
       if: ${{ inputs['enable-bbrv3'] == 'true' }}
       shell: bash
       env:
         BBRV3_BBR_PATCH: "${{ github.action_path }}/net-tcp-backport-BBRv3-to-android13-5.15.patch"
       run: |
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+
         cd "$KERNEL_DIR"
-        
-        if patch -p1 < "$BBRV3_BBR_PATCH"; then
-          echo "✅ Successfully applied: $(basename "$BBRV3_BBR_PATCH")"
-        else
-          echo "❌ Failed to apply: $(basename "$BBRV3_BBR_PATCH")"
-          exit 1
-        fi
-        
-        for config in \
+        apply_patch "$BBRV3_BBR_PATCH"
+
+        kconfig enable \
           CONFIG_TCP_CONG_ADVANCED \
           CONFIG_TCP_CONG_BBR \
           CONFIG_TCP_CONG_BBR3
-        do
-          if "$KERNEL_DIR/scripts/config" --file "$DEFCONFIG" --enable "$config"; then
-            echo "✅ Enabled $config"
-          else
-            echo "❌ Failed: $config"
-            exit 1
-          fi
-        done
-        
+
     - name: Enable extended TMPFS support for meta modules and Mountify
       if: ${{ inputs['kernel-variant'] != 'CLEAN' && inputs['extended-tmpfs'] == 'true' }}
       shell: bash
       run: |
-        for config in \
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+
+        kconfig enable \
           CONFIG_OVERLAY_FS \
           CONFIG_TMPFS_XATTR \
           CONFIG_TMPFS_POSIX_ACL
-        do
-          if "$KERNEL_DIR/scripts/config" --file "$DEFCONFIG" --enable "$config"; then
-            echo "✅ Enabled $config"
-          else
-            echo "❌ Failed: $config"
-            exit 1
-          fi
-        done
-        
-    - name: Add built-in VFS support for Hybrid-Mount MetaModule\
+
+    - name: Add built-in VFS support for Hybrid-Mount MetaModule
       if: ${{
             (inputs['kernel-variant'] != 'CLEAN' && inputs['kernel-variant'] != 'FINASU')
             && inputs['vfs-support'] == 'Hybrid-Mount'
@@ -600,43 +404,25 @@ runs:
         HYBRIDMOUNT_BRANCH: "dev"
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/latest-commit-hash.sh"
-        
-        # Get latest commit SHA
-        cd "$KERNEL_DIR"
-        HYBRIDMOUNT_SHA=$(latest_commit "$HYBRIDMOUNT_REPO" "$HYBRIDMOUNT_BRANCH") || exit 1
-        
-        # Clone repository
-        if [ ! -d "$HYBRIDMOUNT_DIR" ]; then
-            git clone "$HYBRIDMOUNT_REPO" "$HYBRIDMOUNT_DIR"
-        fi
-        
-        # Update Repository
-        cd "$HYBRIDMOUNT_DIR"
-        git stash
-        git fetch origin "$HYBRIDMOUNT_BRANCH"
+        source "$GITHUB_ACTION_PATH/action-helpers.sh"
 
-        # Checkout selected commit
-        git checkout "$HYBRIDMOUNT_SHA"
-        
+        HYBRIDMOUNT_SHA=$(latest_commit "$HYBRIDMOUNT_REPO" "$HYBRIDMOUNT_BRANCH") || exit 1
+
+        sync_repo "$HYBRIDMOUNT_REPO" "$HYBRIDMOUNT_DIR"
+        git -C "$HYBRIDMOUNT_DIR" checkout -qf "$HYBRIDMOUNT_SHA"
+
         # Run setup script from kernel root
         cd "$KERNEL_DIR"
         bash "$HYBRIDMOUNT_DIR/module/vfs/setup.sh"
-        
-        # Enable Hybrid Mount
-        if "$KERNEL_DIR/scripts/config" --file "$DEFCONFIG" --enable CONFIG_HYBRIDMOUNT; then
-            echo "✅ Enabled CONFIG_HYBRIDMOUNT"
-        else
-            echo "❌ Failed: CONFIG_HYBRIDMOUNT"
-            exit 1
-        fi
-        
+
+        kconfig enable CONFIG_HYBRIDMOUNT
+
         echo "HYBRIDMOUNT_SHA=$HYBRIDMOUNT_SHA" >> "$GITHUB_ENV"
         echo "✅ Hybrid Mount installed successfully."
-        
+
     - name: Add built-in VFS support for NoMount MetaModule
-      if: ${{ 
-            (inputs['kernel-variant'] != 'CLEAN' && inputs['vfs-support'] == 'NoMount') 
+      if: ${{
+            (inputs['kernel-variant'] != 'CLEAN' && inputs['vfs-support'] == 'NoMount')
             ||
             (inputs['kernel-variant'] == 'FINASU' && inputs['vfs-support'] != 'Disabled')
           }}
@@ -647,37 +433,19 @@ runs:
         NOMOUNT_BRANCH: "dev"
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/latest-commit-hash.sh"
-        
-        # Get latest commit SHA
-        cd "$KERNEL_DIR"
+        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+
         NOMOUNT_SHA=$(latest_commit "$NOMOUNT_REPO" "$NOMOUNT_BRANCH") || exit 1
-        
-        # Clone repository
-        if [ ! -d "$NOMOUNT_DIR" ]; then
-            git clone "$NOMOUNT_REPO" "$NOMOUNT_DIR"
-        fi
 
-        # Update Repository
-        cd "$NOMOUNT_DIR"
-        git stash
-        git fetch origin "$NOMOUNT_BRANCH"
-
-        # Checkout selected commit
-        git checkout "$NOMOUNT_SHA"
+        sync_repo "$NOMOUNT_REPO" "$NOMOUNT_DIR"
+        git -C "$NOMOUNT_DIR" checkout -qf "$NOMOUNT_SHA"
 
         # Run setup script from kernel root
         cd "$KERNEL_DIR"
         bash "$NOMOUNT_DIR/kernel/setup.sh"
-        
-        # Enable NoMount
-        if "$KERNEL_DIR/scripts/config" --file "$DEFCONFIG" --enable CONFIG_NOMOUNT; then
-            echo "✅ Enabled CONFIG_NOMOUNT"
-        else
-            echo "❌ Failed: CONFIG_NOMOUNT"
-            exit 1
-        fi
-        
+
+        kconfig enable CONFIG_NOMOUNT
+
         echo "NOMOUNT_SHA=$NOMOUNT_SHA" >> "$GITHUB_ENV"
         echo "✅ NoMount installed successfully."
 
@@ -685,27 +453,39 @@ runs:
       if: ${{ inputs['battery-tweak'] == 'true' }}
       shell: bash
       run: |
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+
         echo "::notice::This tweak is experimental because I have not personally tested it yet. \
         While it is not expected to cause any issues, I cannot guarantee that it will improve battery life. \
         Use it at your own discretion, do your own research, and please share your results!"
-        if "$KERNEL_DIR/scripts/config" --file "$DEFCONFIG" --enable CONFIG_WQ_POWER_EFFICIENT_DEFAULT; then
-            echo "✅ Enabled CONFIG_WQ_POWER_EFFICIENT_DEFAULT"
-        else
-            echo "❌ Failed: CONFIG_WQ_POWER_EFFICIENT_DEFAULT"
-            exit 1
-        fi
+
+        kconfig enable CONFIG_WQ_POWER_EFFICIENT_DEFAULT
 
     - name: Create Kernel Info.txt & Place it into AnyKernel3
       shell: bash
+      env:
+        VARIANT: ${{ inputs['kernel-variant'] }}
+        DISABLE_SECURITIES: ${{ inputs['disable-securities'] }}
+        ENABLE_SUSFS: ${{ inputs['enable-susfs'] }}
+        APPLY_KPATCHES: ${{ inputs['apply-kpatches'] }}
+        ENABLE_BBG: ${{ inputs['enable-bbg'] }}
+        ENABLE_NETSCH: ${{ inputs['enable-netsch'] }}
+        ENABLE_BBRV3: ${{ inputs['enable-bbrv3'] }}
+        EXTENDED_TMPFS: ${{ inputs['extended-tmpfs'] }}
+        VFS_INPUT: ${{ inputs['vfs-support'] }}
+        BATTERY_TWEAK: ${{ inputs['battery-tweak'] }}
       run: |
         set -euo pipefail
 
         INFO_FILE="$ANYKERNEL3_DIR/kernel-info.txt"
-        VARIANT="${{ inputs['kernel-variant'] }}"
+
+        # "true" -> YES, anything else -> NO
+        yn() { [[ "$1" == "true" ]] && echo "YES" || echo "NO"; }
 
         # KernelSU variant
         case "$VARIANT" in
-          CLEAN)  KSU_VARIANT="None"; KSU_VERSION="" ;;
+          CLEAN)  KSU_VARIANT="None" ;;
           KSU)    KSU_VARIANT="KernelSU" ;;
           KSUN)   KSU_VARIANT="KernelSU-Next" ;;
           SUKISU) KSU_VARIANT="SukiSU Nova" ;;
@@ -718,38 +498,21 @@ runs:
         esac
 
         # Get KernelSU version dynamically
+        KSU_VERSION=""
         if [[ "$VARIANT" != "CLEAN" ]]; then
-            VERSION_VAR="${VARIANT}_VERSION"
-            KSU_VERSION="${!VERSION_VAR:-}"
+          VERSION_VAR="${VARIANT}_VERSION"
+          KSU_VERSION="${!VERSION_VAR:-}"
         fi
 
         # Modification statuses
-        SECURITIES_STATUS="Enabled"
-        [[ "${{ inputs['disable-securities'] }}" == "true" ]] && SECURITIES_STATUS="Disabled"
-
-        SUSFS_STATUS="Unsupported"
-        [[ "$VARIANT" != "CLEAN" && "${{ inputs['enable-susfs'] }}" == "true" ]] && SUSFS_STATUS="Supported"
-
-        KPATCHES_STATUS="NO"
-        [[ "${{ inputs['apply-kpatches'] }}" == "true" ]] && KPATCHES_STATUS="YES"
-
-        BBG_STATUS="NO"
-        [[ "${{ inputs['enable-bbg'] }}" == "true" ]] && BBG_STATUS="YES"
-
-        NETSCHED_STATUS="NO"
-        [[ "${{ inputs['enable-netsch'] }}" == "true" ]] && NETSCHED_STATUS="YES"
-
-        BBRV3_STATUS="NO"
-        [[ "${{ inputs['enable-bbrv3'] }}" == "true" ]] && BBRV3_STATUS="YES"
-
-        BTWEAK_STATUS="NO"
-        [[ "${{ inputs['battery-tweak'] }}" == "true" ]] && BTWEAK_STATUS="YES"
+        SECURITIES_STATUS=$([[ "$DISABLE_SECURITIES" == "true" ]] && echo "Disabled" || echo "Enabled")
+        SUSFS_STATUS=$([[ "$VARIANT" != "CLEAN" && "$ENABLE_SUSFS" == "true" ]] && echo "Supported" || echo "Unsupported")
+        EXT_TMPFS_STATUS=$([[ "$EXTENDED_TMPFS" == "true" ]] && echo "YES" || echo "Disabled")
 
         VFS_SUPPORT="Disabled"
-        [[ "$VARIANT" != "CLEAN" && "${{ inputs['vfs-support'] }}" != "Disabled" ]] && VFS_SUPPORT="${{ inputs['vfs-support'] }}"
-
-        EXT_TMPFS_STATUS="Disabled"
-        [[ "${{ inputs['extended-tmpfs'] }}" == "true" ]] && EXT_TMPFS_STATUS="YES"
+        if [[ "$VARIANT" != "CLEAN" && "$VFS_INPUT" != "Disabled" ]]; then
+          VFS_SUPPORT="$VFS_INPUT"
+        fi
 
         # Create information file
         cat > "$INFO_FILE" <<EOF
@@ -771,31 +534,31 @@ runs:
         ===  MODIFICATIONS APPLIED  ===
         Samsung Securities: $SECURITIES_STATUS
         SUSFS: $SUSFS_STATUS
-        Optimization Patches: $KPATCHES_STATUS
-        Baseband Guard: $BBG_STATUS
-        More Net Schedulers: $NETSCHED_STATUS
-        BBRv3 & BBR: $BBRV3_STATUS
+        Optimization Patches: $(yn "$APPLY_KPATCHES")
+        Baseband Guard: $(yn "$ENABLE_BBG")
+        More Net Schedulers: $(yn "$ENABLE_NETSCH")
+        BBRv3 & BBR: $(yn "$ENABLE_BBRV3")
         Extended TMPFS: $EXT_TMPFS_STATUS
         VFS Support: $VFS_SUPPORT
-        EXPERIMENTAL Battery Tweak: $BTWEAK_STATUS
-        
+        EXPERIMENTAL Battery Tweak: $(yn "$BATTERY_TWEAK")
+
         ========  GIT HASHES  ========
         EOF
 
-        # Add available Git hashes
+        # Add available Git hashes (SUKISU exports _MAIN_SHA / _BUILTIN_SHA instead of _SHA)
         SHA_VARS=()
-        
-        if [[ "$VARIANT" != "CLEAN" ]]; then
-            SHA_VARS+=("${VARIANT}_SHA")
+        if [[ "$VARIANT" == "SUKISU" ]]; then
+          SHA_VARS+=(SUKISU_MAIN_SHA SUKISU_BUILTIN_SHA)
+        elif [[ "$VARIANT" != "CLEAN" ]]; then
+          SHA_VARS+=("${VARIANT}_SHA")
         fi
-        
         SHA_VARS+=(SUSFS_SHA BBG_SHA HYBRIDMOUNT_SHA NOMOUNT_SHA)
-        
+
         for var in "${SHA_VARS[@]}"; do
-            value="${!var:-}"
-            if [[ -n "$value" ]]; then
-                echo "$var: $value" >> "$INFO_FILE"
-            fi
+          value="${!var:-}"
+          if [[ -n "$value" ]]; then
+            echo "$var: $value" >> "$INFO_FILE"
+          fi
         done
 
         cat >> "$INFO_FILE" <<EOF
@@ -804,6 +567,6 @@ runs:
         GutsKernel repo: https://github.com/Zaahen7/GutsKernel
         GutsModule repo: https://github.com/Zaahen7/GutsModule
         EOF
-        
+
         cat "$INFO_FILE"
         echo "✅ Kernel information saved to $INFO_FILE"
