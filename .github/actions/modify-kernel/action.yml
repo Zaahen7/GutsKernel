@@ -39,7 +39,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+        source "$GITHUB_ACTION_PATH/helpers.sh"
 
         kconfig disable \
           CONFIG_UH \
@@ -68,14 +68,11 @@ runs:
         SUKISU_REPO: "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
         BAKASU_REPO: "https://github.com/Baka-SU/BakaSU"
         FINASU_REPO: "https://github.com/LyraVoid/FinaSU"
-        # Custom KernelSU commit (Works for all KSU variant except SUKISU)
-        CUSTOM_KSU_COMMIT: ""
-        # SUKISU Custom Commits (empty = latest commit of each branch)
-        SUKISU_MAIN_COMMIT: ""
-        SUKISU_BUILTIN_COMMIT: ""
+        # Custom KernelSU commit (Works for all KSU variants, empty = latest)
+        CUSTOM_KSU_COMMIT: "57f6030c8d4c8b3f11642bfaf279d99570e7aaec"
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/action-helpers.sh" # loads kconfig, sync_repo, apply_patch, latest_commit
+        source "$GITHUB_ACTION_PATH/helpers.sh" # loads kconfig, sync_repo, apply_patch, latest_commit
 
         DRIVER_DIR="$KERNEL_DIR/drivers"
 
@@ -92,7 +89,8 @@ runs:
               REPO="$KSUN_REPO"; BRANCH="dev"
             fi ;;
           SUKISU)
-            NAME="SukiSU"; REPO="$SUKISU_REPO"; DIR="KernelSU"; BRANCH="main" ;;
+            NAME="SukiSU"; REPO="$SUKISU_REPO"; DIR="KernelSU"
+            if [ "$ENABLE_SUSFS" == "true" ]; then BRANCH="builtin"; else BRANCH="main"; fi ;;
           BAKASU)
             NAME="BakaSU"; REPO="$BAKASU_REPO"; DIR="KernelSU"; BRANCH="main" ;;
           FINASU)
@@ -104,55 +102,20 @@ runs:
         KSU_DIR="$KERNEL_DIR/$DIR"
         sync_repo "$REPO" "$KSU_DIR"
 
-        if [ "$VARIANT" == "SUKISU" ]; then
-          # main = base tree (HEAD stays here, it defines the version count)
-          if [ -n "${SUKISU_MAIN_COMMIT:-}" ]; then
-            MAIN_SHA="$SUKISU_MAIN_COMMIT"
-            echo "Using custom SUKISU main commit: $MAIN_SHA"
-          else
-            MAIN_SHA=$(latest_commit "$REPO" "main") || exit 1
-            echo "SUKISU main commit used: $MAIN_SHA"
-          fi
-          git -C "$KSU_DIR" checkout -qf "$MAIN_SHA"
-
-          # builtin = files overlaid on top of main (only needed with SUSFS)
-          BUILTIN_SHA=""
-          if [ "$ENABLE_SUSFS" == "true" ]; then
-            if [ -n "${SUKISU_BUILTIN_COMMIT:-}" ]; then
-              BUILTIN_SHA="${SUKISU_BUILTIN_COMMIT}"
-              echo "Using custom SUKISU builtin commit: $BUILTIN_SHA"
-            else
-              BUILTIN_SHA=$(latest_commit "$REPO" "builtin") || exit 1
-              echo "SUKISU builtin commit used: $BUILTIN_SHA"
-            fi
-            git -C "$KSU_DIR" checkout "$BUILTIN_SHA" -- .
-            echo "::group::Files overlaid from builtin"
-            git -C "$KSU_DIR" status --short
-            echo "::endgroup::"
-          elif [ -n "${SUKISU_BUILTIN_COMMIT:-}" ]; then
-            echo "::warning::SUKISU_BUILTIN_COMMIT is set but SUSFS is disabled, ignoring it."
-          fi
-
-          echo "SUKISU_MAIN_SHA=$MAIN_SHA" >> "$GITHUB_ENV"
-          if [ -n "$BUILTIN_SHA" ]; then
-            echo "SUKISU_BUILTIN_SHA=$BUILTIN_SHA" >> "$GITHUB_ENV"
-          fi
+        if [ -n "${CUSTOM_KSU_COMMIT:-}" ]; then
+          SHA="$CUSTOM_KSU_COMMIT"
+          echo "Using custom $VARIANT commit: $SHA"
+        elif [ "$USE_TAG" == "true" ]; then
+          TAG=$(git -C "$KSU_DIR" describe --abbrev=0 --tags "origin/$BRANCH")
+          SHA=$(git -C "$KSU_DIR" rev-list -n 1 "$TAG")
+          echo "$VARIANT commit used (tag $TAG): $SHA"
         else
-          if [ -n "${CUSTOM_KSU_COMMIT:-}" ]; then
-            SHA="$CUSTOM_KSU_COMMIT"
-            echo "Using custom $VARIANT commit: $SHA"
-          elif [ "$USE_TAG" == "true" ]; then
-            TAG=$(git -C "$KSU_DIR" describe --abbrev=0 --tags "origin/$BRANCH")
-            SHA=$(git -C "$KSU_DIR" rev-list -n 1 "$TAG")
-            echo "$VARIANT commit used (tag $TAG): $SHA"
-          else
-            SHA=$(latest_commit "$REPO" "$BRANCH") || exit 1
-            echo "$VARIANT commit used: $SHA"
-          fi
-          git -C "$KSU_DIR" checkout -qf "$SHA"
-
-          echo "${VARIANT}_SHA=$SHA" >> "$GITHUB_ENV"
+          SHA=$(latest_commit "$REPO" "$BRANCH") || exit 1
+          echo "$VARIANT commit used ($BRANCH): $SHA"
         fi
+        git -C "$KSU_DIR" checkout -qf "$SHA"
+
+        echo "${VARIANT}_SHA=$SHA" >> "$GITHUB_ENV"
 
         # Create drivers symbolic link
         ln -sf "$(realpath --relative-to="$DRIVER_DIR" "$KSU_DIR/kernel")" "$DRIVER_DIR/kernelsu"
@@ -203,14 +166,17 @@ runs:
       run: |
         set -euo pipefail
 
-        # HEAD is the (main) commit checked out in the install step
         VERSION_OFFSET=30000
+        COUNT_REF="HEAD"
         case "$VARIANT" in
           BAKASU) VERSION_OFFSET=30700 ;;
-          SUKISU) VERSION_OFFSET=30996 ;;  # 30000 + 996
+          SUKISU)
+            VERSION_OFFSET=30996         # 30000 + 996
+            COUNT_REF="refs/remotes/origin/main"  # SukiSU counts the tip of main
+            ;;
         esac
 
-        KSU_COMMIT_COUNT=$(git -C "$KSU_DIR" rev-list --count HEAD)
+        KSU_COMMIT_COUNT=$(git -C "$KSU_DIR" rev-list --count "$COUNT_REF")
         KSU_VERSION=$((VERSION_OFFSET + KSU_COMMIT_COUNT))
 
         echo "Commit count: $KSU_COMMIT_COUNT"
@@ -231,7 +197,7 @@ runs:
         CUSTOM_SUSFS_COMMIT: "8b02ad4203a915c9f938957ba3b0394365a89fc8"
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+        source "$GITHUB_ACTION_PATH/helpers.sh"
 
         SUSFS_PATCH="50_add_susfs_in_gki-android13-5.15.patch"
 
@@ -309,7 +275,7 @@ runs:
         KPATCHES_DIR: ${{ github.workspace }}/patches
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+        source "$GITHUB_ACTION_PATH/helpers.sh"
 
         cd "$KERNEL_DIR"
         for patch in "$KPATCHES_DIR"/*.patch; do
@@ -325,7 +291,7 @@ runs:
         BBG_REPO: "https://github.com/vc-teahouse/Baseband-guard"
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+        source "$GITHUB_ACTION_PATH/helpers.sh"
 
         sync_repo "$BBG_REPO" "$BBG_DIR"
 
@@ -354,7 +320,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+        source "$GITHUB_ACTION_PATH/helpers.sh"
 
         kconfig enable \
           CONFIG_NET_SCH_FQ \
@@ -370,7 +336,7 @@ runs:
         BBRV3_BBR_PATCH: "${{ github.action_path }}/net-tcp-backport-BBRv3-to-android13-5.15.patch"
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+        source "$GITHUB_ACTION_PATH/helpers.sh"
 
         cd "$KERNEL_DIR"
         apply_patch "$BBRV3_BBR_PATCH"
@@ -385,7 +351,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+        source "$GITHUB_ACTION_PATH/helpers.sh"
 
         kconfig enable \
           CONFIG_OVERLAY_FS \
@@ -404,7 +370,7 @@ runs:
         HYBRIDMOUNT_BRANCH: "dev"
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+        source "$GITHUB_ACTION_PATH/helpers.sh"
 
         HYBRIDMOUNT_SHA=$(latest_commit "$HYBRIDMOUNT_REPO" "$HYBRIDMOUNT_BRANCH") || exit 1
 
@@ -433,7 +399,7 @@ runs:
         NOMOUNT_BRANCH: "dev"
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+        source "$GITHUB_ACTION_PATH/helpers.sh"
 
         NOMOUNT_SHA=$(latest_commit "$NOMOUNT_REPO" "$NOMOUNT_BRANCH") || exit 1
 
@@ -454,7 +420,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/action-helpers.sh"
+        source "$GITHUB_ACTION_PATH/helpers.sh"
 
         echo "::notice::This tweak is experimental because I have not personally tested it yet. \
         While it is not expected to cause any issues, I cannot guarantee that it will improve battery life. \
@@ -545,11 +511,9 @@ runs:
         ========  GIT HASHES  ========
         EOF
 
-        # Add available Git hashes (SUKISU exports _MAIN_SHA / _BUILTIN_SHA instead of _SHA)
+        # Add available Git hashes
         SHA_VARS=()
-        if [[ "$VARIANT" == "SUKISU" ]]; then
-          SHA_VARS+=(SUKISU_MAIN_SHA SUKISU_BUILTIN_SHA)
-        elif [[ "$VARIANT" != "CLEAN" ]]; then
+        if [[ "$VARIANT" != "CLEAN" ]]; then
           SHA_VARS+=("${VARIANT}_SHA")
         fi
         SHA_VARS+=(SUSFS_SHA BBG_SHA HYBRIDMOUNT_SHA NOMOUNT_SHA)
