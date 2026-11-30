@@ -1,0 +1,292 @@
+# Workflow made by @Zaahen7
+name: Build GutsKernel
+permissions:
+  contents: write
+
+on:
+  workflow_dispatch:
+    inputs:
+        welcome:
+          description: "Workflow Made by @Zaahen7"
+          type: choice
+          options:
+            - "Check the kernel variant below"
+          default: "Check the kernel variant below"
+          required: true
+
+        clean-variant:
+          description: "Clean"
+          type: boolean
+          default: true
+
+        ksu-variant:
+          description: "KernelSU"
+          type: boolean
+          default: true
+
+        ksun-variant:
+          description: "KernelSU-Next"
+          type: boolean
+          default: true
+
+        sukisu-variant:
+          description: "SukiSU Nova"
+          type: boolean
+          default: true
+
+        bakasu-variant:
+          description: "Baka-SU"
+          type: boolean
+          default: true
+
+        finasu-variant:
+          description: "Fina-SU"
+          type: boolean
+          default: true
+
+    # One UI versions (se pueden marcar varias)
+        oneui-85:
+          description: "One UI 8.5"
+          type: boolean
+          default: true
+
+        oneui-8:
+          description: "One UI 8"
+          type: boolean
+          default: false
+
+        oneui-7:
+          description: "One UI 7"
+          type: boolean
+          default: false
+
+        oneui-61:
+          description: "One UI 6.1"
+          type: boolean
+          default: false
+
+        lto-mode:
+          description: "Link Time Optimization(LTO) Mode"
+          required: true
+          type: choice
+          options:
+            - Default
+            - Thin
+            - Full
+          default: Full
+
+    # Kernel Modifications
+
+        disable-securities:
+          description: "Disable Samsung Securities"
+          type: boolean
+          default: true
+
+        kernel-patches:
+          description: "Apply kernel optimization patches"
+          type: boolean
+          default: true
+
+        susfs:
+          description: "Enable SUSFS"
+          type: boolean
+          default: true
+
+        bbg:
+          description: "Enable Baseband Guard"
+          type: boolean
+          default: true
+
+        netsch:
+          description: "Enable more NET schedulers"
+          type: boolean
+          default: true
+
+        bbrv3:
+          description: "Add BBR & BBRv3"
+          type: boolean
+          default: true
+
+        ext-tmpfs:
+          description: "Add Mountify Support"
+          type: boolean
+          default: true
+
+        battery-tweak:
+          description: "Battery tweak"
+          type: boolean
+          default: true
+
+        vfs-support:
+          description: "Add VFS support for selected MetaModule"
+          type: choice
+          options:
+            - Disabled
+            - NoMount
+            - Hybrid-Mount
+          default: NoMount
+
+        release-type:
+            description: "Release type"
+            required: true
+            type: choice
+            options:
+              - Actions
+              - Prerelease
+              - Release
+            default: Actions
+
+concurrency:
+    group: GutsKernels-${{ github.ref }}
+    cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    name: Prepare build matrix & date
+    runs-on: ubuntu-latest
+    outputs:
+      build_date: ${{ steps.date.outputs.build_date }}
+      variants: ${{ steps.matrix.outputs.variants }}
+      oneui: ${{ steps.matrix.outputs.oneui }}
+    steps:
+      - id: date
+        run: echo "build_date=$(date +'%Y%m%d')" >> "$GITHUB_OUTPUT"
+
+      - id: matrix
+        env:
+          CLEAN: ${{ inputs['clean-variant'] }}
+          KSU: ${{ inputs['ksu-variant'] }}
+          KSUN: ${{ inputs['ksun-variant'] }}
+          SUKISU: ${{ inputs['sukisu-variant'] }}
+          BAKASU: ${{ inputs['bakasu-variant'] }}
+          FINASU: ${{ inputs['finasu-variant'] }}
+          UI85: ${{ inputs['oneui-85'] }}
+          UI8: ${{ inputs['oneui-8'] }}
+          UI7: ${{ inputs['oneui-7'] }}
+          UI61: ${{ inputs['oneui-61'] }}
+        run: |
+          variants=()
+          [ "$CLEAN"  = "true" ] && variants+=("CLEAN")
+          [ "$KSU"    = "true" ] && variants+=("KSU")
+          [ "$KSUN"   = "true" ] && variants+=("KSUN")
+          [ "$SUKISU" = "true" ] && variants+=("SUKISU")
+          [ "$BAKASU" = "true" ] && variants+=("BAKASU")
+          [ "$FINASU" = "true" ] && variants+=("FINASU")
+
+          versions=()
+          [ "$UI85" = "true" ] && versions+=("8.5")
+          [ "$UI8"  = "true" ] && versions+=("8")
+          [ "$UI7"  = "true" ] && versions+=("7")
+          [ "$UI61" = "true" ] && versions+=("6.1")
+
+          to_json() { [ "$#" -eq 0 ] && echo '[]' || printf '%s\n' "$@" | jq -R . | jq -sc .; }
+
+          echo "variants=$(to_json "${variants[@]}")" >> "$GITHUB_OUTPUT"
+          echo "oneui=$(to_json "${versions[@]}")"    >> "$GITHUB_OUTPUT"
+
+  build-kernel:
+    name: GutsKernel One UI ${{ matrix.oneui }} - ${{ matrix.variant }}
+    needs: prepare
+    if: ${{ needs.prepare.outputs.variants != '[]' && needs.prepare.outputs.oneui != '[]' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        oneui: ${{ fromJSON(needs.prepare.outputs.oneui) }}
+        variant: ${{ fromJSON(needs.prepare.outputs.variants) }}
+
+    env:
+      BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
+      KERNEL_DIR: ${{ github.workspace }}/GutsKernel
+      TOOLCHAIN_DIR: ${{ github.workspace }}/Toolchain
+      ANYKERNEL3_DIR: ${{ github.workspace }}/Anykernel3
+      LTO_MODE: ${{ inputs['lto-mode'] }}
+      ONEUI_VERSION: ${{ matrix.oneui }}
+      DEFCONFIG: ${{ github.workspace }}/GutsKernel/arch/arm64/configs/s5e8835-a35xjvxx_defconfig
+      DEVICE_MODEL: "A356E"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare to build
+        uses: ./.github/actions/build-setup
+        with:
+          free-diskspace: "Guts"
+
+      - name: Apply Kernel Modifications
+        uses: ./.github/actions/modify-kernel
+        with:
+          disable-securities: ${{ inputs['disable-securities'] }}
+          apply-kpatches: ${{ inputs['kernel-patches'] }}
+          kernel-variant: ${{ matrix.variant }}
+          enable-susfs: ${{ inputs.susfs }}
+          enable-bbg: ${{ inputs.bbg }}
+          enable-netsch: ${{ inputs.netsch }}
+          enable-bbrv3: ${{ inputs.bbrv3 }}
+          extended-tmpfs: ${{ inputs['ext-tmpfs'] }}
+          vfs-support: ${{ inputs['vfs-support'] }}
+          battery-tweak: ${{ inputs['battery-tweak'] }}
+
+      - name: Build Kernel
+        uses: ./.github/actions/build-kernel
+        with:
+          lto-mode: ${{ inputs['lto-mode'] }}
+
+      - name: Upload files to artifacts
+        uses: ./.github/actions/upload-artifacts
+        with:
+          kernel-variant: ${{ matrix.variant }}
+
+  Artifacts2Release:
+    name: Release One UI ${{ matrix.oneui }}
+    needs: [prepare, build-kernel]
+    if: ${{ inputs['release-type'] != 'Actions' && needs['build-kernel'].result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        oneui: ${{ fromJSON(needs.prepare.outputs.oneui) }}
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          # El nombre del artifact debe tener este formato (ver nota abajo)
+          pattern: GutsKernel_OneUI-${{ matrix.oneui }}_*
+          path: build-artifacts
+          if-no-files-found: error
+
+      - name: Zip artifacts
+        shell: bash
+        run: |
+          set -e
+          cd build-artifacts
+          for d in */; do
+            [ -d "$d" ] || continue
+            (cd "$d" && zip -r9 "../${d%/}.zip" .)
+          done
+
+      - name: Publish Artifacts to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.${{ matrix.oneui }}
+          target_commitish: ${{ github.sha }}
+          name: GutsKernel for A356E Oneui ${{ matrix.oneui }}
+          body: |
+            ### 📲 How to Flash:
+            - Back up your boot.img before proceeding in case your device gets stuck in a bootloop. 
+            - Flash the kernel through a Custom Recovery. Alternatively, if you already have root access, you can flash it using the KernelSU-Next app by selecting the **AnyKernel3** installation method.
+            
+            ### 📝 Note:
+            - Inside each kernel ZIP, you will find a `kernel-info.txt` file containing information about the kernel, applied modifications, and commit hashes of the repositories used during the build.
+          prerelease: ${{ inputs['release-type'] == 'Prerelease' }}
+          make_latest: ${{ inputs['release-type'] == 'Release' }}
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: build-artifacts/*.zip
