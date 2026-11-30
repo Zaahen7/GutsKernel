@@ -8,6 +8,14 @@ permissions:
 on:
   workflow_dispatch:
     inputs:
+      welcome:
+        description: "Workflow Made by @Zaahen7"
+        type: choice
+        options:
+          - "Check kernel variants below"
+        default: "Check kernel variants below"
+        required: true
+
       clean-variant:
         description: "Clean"
         type: boolean
