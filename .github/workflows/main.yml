@@ -25,14 +25,6 @@ on:
             - FINASU
           default: All
 
-        welcome:
-          description: "Workflow Made by @Zaahen7"
-          type: choice
-          options:
-            - "Check the kernel variant below"
-          default: "Check the kernel variant below"
-          required: true
-
     # One UI versions (se pueden marcar varias)
         oneui-85:
           description: "One UI 8.5"
