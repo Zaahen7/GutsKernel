@@ -10,8 +10,8 @@ on:
           description: "Workflow Made by @Zaahen7"
           type: choice
           options:
-            - "Check the kernel variant below"
-          default: "Check the kernel variant below"
+            - "Check OneUi versions below"
+          default: "Check OneUI versions below"
           required: true
 
     # One UI versions (se pueden marcar varias)
