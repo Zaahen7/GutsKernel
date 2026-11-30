@@ -1,11 +1,30 @@
 # Workflow made by @Zaahen7
-name: Build GutsKernel
+name: Build Multiple ONEUI
 permissions:
   contents: write
 
 on:
   workflow_dispatch:
     inputs:
+        clean-variant:
+          description: "Clean (sin root)"
+          type: boolean
+          default: true
+
+        root-variant:
+          description: "Root variant (KernelSU)"
+          required: true
+          type: choice
+          options:
+            - All
+            - None
+            - KSU
+            - KSUN
+            - SUKISU
+            - BAKASU
+            - FINASU
+          default: All
+
         welcome:
           description: "Workflow Made by @Zaahen7"
           type: choice
@@ -13,36 +32,6 @@ on:
             - "Check the kernel variant below"
           default: "Check the kernel variant below"
           required: true
-
-        clean-variant:
-          description: "Clean"
-          type: boolean
-          default: true
-
-        ksu-variant:
-          description: "KernelSU"
-          type: boolean
-          default: true
-
-        ksun-variant:
-          description: "KernelSU-Next"
-          type: boolean
-          default: true
-
-        sukisu-variant:
-          description: "SukiSU Nova"
-          type: boolean
-          default: true
-
-        bakasu-variant:
-          description: "Baka-SU"
-          type: boolean
-          default: true
-
-        finasu-variant:
-          description: "Fina-SU"
-          type: boolean
-          default: true
 
     # One UI versions (se pueden marcar varias)
         oneui-85:
