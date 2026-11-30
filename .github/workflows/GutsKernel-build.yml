@@ -1,169 +1,171 @@
 # Workflow made by @Zaahen7
 name: Build GutsKernel
+
+# Least-privilege defaults; the release job requests "write" on its own
 permissions:
-  contents: write
-  
+  contents: read
+
 on:
   workflow_dispatch:
     inputs:
-        welcome:
-          description: "Workflow Made by @Zaahen7"
-          type: choice
-          options:
-            - "Check the kernel variant below"
-          default: "Check the kernel variant below"
-          required: true
+      clean-variant:
+        description: "Clean"
+        type: boolean
+        default: true
 
-        clean-variant:
-          description: "Clean"
-          type: boolean
-          default: true
-          
-        ksu-variant:
-          description: "KernelSU"
-          type: boolean
-          default: true
-          
-        ksun-variant:
-          description: "KernelSU-Next"
-          type: boolean
-          default: true
+      ksu-variant:
+        description: "KernelSU"
+        type: boolean
+        default: true
 
-        sukisu-variant:
-          description: "SukiSU Nova"
-          type: boolean
-          default: true
+      ksun-variant:
+        description: "KernelSU-Next"
+        type: boolean
+        default: true
 
-        bakasu-variant:
-          description: "Baka-SU"
-          type: boolean
-          default: true
-          
+      sukisu-variant:
+        description: "SukiSU Nova"
+        type: boolean
+        default: true
 
-        oneui-version:
-          description: "One UI Version"
-          required: true
-          type: choice
-          options:
-            - 8.5
-            - 8
-            - 7
-            - 6.1
-          default: "8.5"
-          
-        lto-mode:
-          description: "Link Time Optimization(LTO) Mode"
-          required: true
-          type: choice
-          options:
-            - Default
-            - Thin
-            - Full
-          default: Full
-          
-    # Kernel Modifications
+      bakasu-variant:
+        description: "Baka-SU"
+        type: boolean
+        default: true
 
-        disable-securities:
-          description: "Disable Samsung Securities"
-          type: boolean
-          default: true
-        
-        kernel-patches:
-          description: "Apply kernel optimization patches"
-          type: boolean
-          default: true
-          
-        susfs:
-          description: "Enable SUSFS"
-          type: boolean
-          default: true
-          
-        bbg:
-          description: "Enable Baseband Guard"
-          type: boolean
-          default: true
-          
-        netsch:
-          description: "Enable more NET schedulers"
-          type: boolean
-          default: true
-          
-        bbrv3:
-          description: "Add BBR & BBRv3"
-          type: boolean
-          default: true
-          
-        ext-tmpfs:
-          description: "Add Mountify Support"
-          type: boolean
-          default: true
+      oneui-version:
+        description: "One UI Version"
+        required: true
+        type: choice
+        options:
+          - "8.5"
+          - "8"
+          - "7"
+          - "6.1"
+        default: "8.5"
 
-        battery-tweak:
-          description: "Battery tweak"
-          type: boolean
-          default: true
-          
-        vfs-support:
-          description: "Add VFS support for selected MetaModule"
-          type: choice
-          options:
-            - Disabled
-            - NoMount
-            - Hybrid-Mount
-          default: NoMount
-          
-        release-type:
-            description: "Release type"
-            required: true
-            type: choice
-            options:
-              - Actions
-              - Prerelease
-              - Release
-            default: Actions
-            
+      lto-mode:
+        description: "Link Time Optimization (LTO) Mode"
+        required: true
+        type: choice
+        options:
+          - Default
+          - Thin
+          - Full
+        default: Full
+
+      # Kernel Modifications
+      disable-securities:
+        description: "Disable Samsung Securities"
+        type: boolean
+        default: true
+
+      kernel-patches:
+        description: "Apply kernel optimization patches"
+        type: boolean
+        default: true
+
+      susfs:
+        description: "Enable SUSFS"
+        type: boolean
+        default: true
+
+      bbg:
+        description: "Enable Baseband Guard"
+        type: boolean
+        default: true
+
+      netsch:
+        description: "Enable more NET schedulers"
+        type: boolean
+        default: true
+
+      bbrv3:
+        description: "Add BBR & BBRv3"
+        type: boolean
+        default: true
+
+      ext-tmpfs:
+        description: "Add Mountify Support"
+        type: boolean
+        default: true
+
+      battery-tweak:
+        description: "Battery tweak"
+        type: boolean
+        default: true
+
+      vfs-support:
+        description: "Add VFS support for selected MetaModule"
+        type: choice
+        options:
+          - Disabled
+          - NoMount
+          - Hybrid-Mount
+        default: NoMount
+
+      release-type:
+        description: "Release type"
+        required: true
+        type: choice
+        options:
+          - Actions
+          - Prerelease
+          - Release
+        default: Actions
+
+# One queue per One UI version: allows building 8.5 and 7 in parallel
 concurrency:
-    group: GutsKernels-${{ github.ref }}
-    cancel-in-progress: false
-
-defaults:
-  run:
-    shell: bash
+  group: GutsKernels-${{ github.ref }}-${{ inputs['oneui-version'] }}
+  cancel-in-progress: false
 
 jobs:
-  get-date:
-    name: Get todays date for zip names xD
+  prepare:
+    name: Prepare matrix and date
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
-      build_date: ${{ steps.date.outputs['build_date'] }}
+      build_date: ${{ steps.prep.outputs.build_date }}
+      matrix: ${{ steps.prep.outputs.matrix }}
     steps:
-      - id: date
-        run: echo "build_date=$(date +'%Y%m%d')" >> "$GITHUB_OUTPUT"
-        
+      - id: prep
+        env:
+          CLEAN: ${{ inputs['clean-variant'] }}
+          KSU: ${{ inputs['ksu-variant'] }}
+          KSUN: ${{ inputs['ksun-variant'] }}
+          SUKISU: ${{ inputs['sukisu-variant'] }}
+          BAKASU: ${{ inputs['bakasu-variant'] }}
+        run: |
+          echo "build_date=$(date +'%Y%m%d')" >> "$GITHUB_OUTPUT"
+
+          variants=()
+          if [ "$CLEAN"  = "true" ]; then variants+=("CLEAN");  fi
+          if [ "$KSU"    = "true" ]; then variants+=("KSU");    fi
+          if [ "$KSUN"   = "true" ]; then variants+=("KSUN");   fi
+          if [ "$SUKISU" = "true" ]; then variants+=("SUKISU"); fi
+          if [ "$BAKASU" = "true" ]; then variants+=("BAKASU"); fi
+
+          if [ "${#variants[@]}" -eq 0 ]; then
+            matrix='[]'
+          else
+            matrix=$(printf '%s\n' "${variants[@]}" | jq -R . | jq -sc .)
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "Variants: $matrix"
+
   build-kernel:
     name: GutsKernel One UI ${{ inputs['oneui-version'] }} - ${{ matrix.variant }}
-    needs: get-date
-    if: ${{ inputs['clean-variant'] || inputs['ksu-variant'] || inputs['ksun-variant'] || inputs['sukisu-variant'] || inputs['bakasu-variant'] }}
+    needs: prepare
+    if: ${{ needs.prepare.outputs.matrix != '[]' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        variant: >-
-          ${{ fromJSON(format(
-            '[{0}{1}{2}{3}{4}]',
-            inputs['clean-variant'] && '"CLEAN"' ||
-              inputs['ksu-variant'] && '"KSU"' ||
-              inputs['ksun-variant'] && '"KSUN"' ||
-              inputs['sukisu-variant'] && '"SUKISU"' ||
-              inputs['bakasu-variant'] && '"BAKASU"' || '"CLEAN"',
-            inputs['ksu-variant'] && inputs['clean-variant'] && ',"KSU"' || '',
-            inputs['ksun-variant'] && (inputs['clean-variant'] || inputs['ksu-variant']) && ',"KSUN"' || '',
-            inputs['sukisu-variant'] && (inputs['clean-variant'] || inputs['ksu-variant'] || inputs['ksun-variant']) && ',"SUKISU"' || '',
-            inputs['bakasu-variant'] && (inputs['clean-variant'] || inputs['ksu-variant'] || inputs['ksun-variant'] || inputs['sukisu-variant']) && ',"BAKASU"' || ''
-          )) }}
-    
+        variant: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+
     env:
-      BUILD_DATE: ${{ needs.get-date.outputs['build_date'] }}
+      BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
       KERNEL_DIR: ${{ github.workspace }}/GutsKernel
       TOOLCHAIN_DIR: ${{ github.workspace }}/Toolchain
       ANYKERNEL3_DIR: ${{ github.workspace }}/Anykernel3
@@ -171,26 +173,26 @@ jobs:
       ONEUI_VERSION: ${{ inputs['oneui-version'] }}
       DEFCONFIG: ${{ github.workspace }}/GutsKernel/arch/arm64/configs/s5e8835-a35xjvxx_defconfig
       DEVICE_MODEL: "A356E"
-      
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        
+
       - name: Prepare to build
         uses: ./.github/actions/build-setup
         with:
           free-diskspace: "Guts"
-     
+
       - name: Apply Kernel Modifications
         uses: ./.github/actions/modify-kernel
         with:
           disable-securities: ${{ inputs['disable-securities'] }}
           apply-kpatches: ${{ inputs['kernel-patches'] }}
           kernel-variant: ${{ matrix.variant }}
-          enable-susfs: ${{ inputs.susfs }}
-          enable-bbg: ${{ inputs.bbg }}
-          enable-netsch: ${{ inputs.netsch }}
-          enable-bbrv3: ${{ inputs.bbrv3 }}
+          enable-susfs: ${{ inputs['susfs'] }}
+          enable-bbg: ${{ inputs['bbg'] }}
+          enable-netsch: ${{ inputs['netsch'] }}
+          enable-bbrv3: ${{ inputs['bbrv3'] }}
           extended-tmpfs: ${{ inputs['ext-tmpfs'] }}
           vfs-support: ${{ inputs['vfs-support'] }}
           battery-tweak: ${{ inputs['battery-tweak'] }}
@@ -204,12 +206,14 @@ jobs:
         uses: ./.github/actions/upload-artifacts
         with:
           kernel-variant: ${{ matrix.variant }}
-          
+
   Artifacts2Release:
     name: Upload Artifacts to Release
-    needs: [get-date, build-kernel]
-    if: ${{ inputs['release-type'] != 'Actions' && needs['build-kernel'].result == 'success' }}
+    needs: build-kernel
+    # Publish the variants that built successfully, even if another one failed
+    if: ${{ !cancelled() && inputs['release-type'] != 'Actions' && needs.build-kernel.result != 'skipped' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -218,18 +222,19 @@ jobs:
         with:
           pattern: GutsKernel*
           path: build-artifacts
+          # If every variant failed there is nothing to publish
           if-no-files-found: error
 
       - name: Zip artifacts
-        shell: bash
         run: |
           set -e
           cd build-artifacts
           for d in */; do
             [ -d "$d" ] || continue
-            (cd "$d" && zip -r9 "../${d%/}.zip" .)
+            (cd "$d" && zip -rq9 "../${d%/}.zip" .)
           done
-          
+          ls -lh *.zip
+
       - name: Publish Artifacts to Release
         uses: softprops/action-gh-release@v2
         with:
@@ -238,9 +243,9 @@ jobs:
           name: GutsKernel for A356E Oneui ${{ inputs['oneui-version'] }}
           body: |
             ### 📲 How to Flash:
-            - Back up your boot.img before proceeding in case your device gets stuck in a bootloop. 
+            - Back up your boot.img before proceeding in case your device gets stuck in a bootloop.
             - Flash the kernel through a Custom Recovery. Alternatively, if you already have root access, you can flash it using the KernelSU-Next app by selecting the **AnyKernel3** installation method.
-            
+
             ### 📝 Note:
             - Inside each kernel ZIP, you will find a `kernel-info.txt` file containing information about the kernel, applied modifications, and commit hashes of the repositories used during the build.
           prerelease: ${{ inputs['release-type'] == 'Prerelease' }}
