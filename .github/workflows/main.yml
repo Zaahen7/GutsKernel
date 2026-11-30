@@ -162,7 +162,7 @@ jobs:
           [ "$SUKISU" = "true" ] && variants+=("SUKISU")
           [ "$BAKASU" = "true" ] && variants+=("BAKASU")
 
-          # Orden ascendente por versión de One UI
+          # Ascending order by One UI version
           versions=()
           [ "$UI61" = "true" ] && versions+=("6.1")
           [ "$UI7"  = "true" ] && versions+=("7")
@@ -237,7 +237,7 @@ jobs:
       contents: write
     strategy:
       fail-fast: false
-      max-parallel: 1   # sube los releases uno por uno, en orden ascendente
+      max-parallel: 1   # Publish releases one at a time, in ascending order
       matrix:
         oneui: ${{ fromJSON(needs.prepare.outputs.oneui) }}
     steps:
