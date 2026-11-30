@@ -232,15 +232,19 @@ jobs:
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
-          # Artifact names must follow this format: GutsKernel_OneUI-<version>_<variant>...
-          pattern: GutsKernel_OneUI-${{ matrix.oneui }}_*
+          # Artifact names look like: GutsKernel-A356E-KSU30123-Oneui8.5-20261130
+          # The trailing "-" after the version keeps "Oneui8" from matching "Oneui8.5"
+          pattern: GutsKernel-*-Oneui${{ matrix.oneui }}-*
           path: build-artifacts
-          if-no-files-found: error
 
       - name: Zip artifacts
         shell: bash
         run: |
           set -e
+          if [ ! -d build-artifacts ] || [ -z "$(ls -A build-artifacts)" ]; then
+            echo "::error::No artifacts found for One UI ${{ matrix.oneui }}"
+            exit 1
+          fi
           cd build-artifacts
           for d in */; do
             [ -d "$d" ] || continue
