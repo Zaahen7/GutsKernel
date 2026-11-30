@@ -68,7 +68,7 @@ runs:
         SUKISU_REPO: "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
         BAKASU_REPO: "https://github.com/Baka-SU/BakaSU"
         # Custom KernelSU commit (Works for all KSU variants, empty = latest)
-        CUSTOM_KSU_COMMIT: "57f6030c8d4c8b3f11642bfaf279d99570e7aaec"
+        CUSTOM_KSU_COMMIT: "7a47fb4ed207b05415358e4e1ce7c92b5fde66e8"
       run: |
         set -euo pipefail
         source "$GITHUB_ACTION_PATH/helpers.sh" # loads kconfig, sync_repo, apply_patch, latest_commit
@@ -185,7 +185,7 @@ runs:
         # SUSFS commit for latest stable KernelSU from tiann
         KSU_SUSFS_STABLECOMMIT: "bd27d727b27fc90bfbb6eaccd28060a53c473266"
         # custom SUSFS commit, overrides stable commit too
-        CUSTOM_SUSFS_COMMIT: ""
+        CUSTOM_SUSFS_COMMIT: "8b02ad4203a915c9f938957ba3b0394365a89fc8"
       run: |
         set -euo pipefail
         source "$GITHUB_ACTION_PATH/helpers.sh"
