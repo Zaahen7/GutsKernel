@@ -40,14 +40,12 @@ on:
           required: true
           type: choice
           options:
-            - All
             - None
             - KSU
             - KSUN
             - SUKISU
             - BAKASU
-            - FINASU
-          default: All
+          default: KSU
 
         clean-variant:
           description: "Clean (sin root)"
@@ -152,7 +150,6 @@ jobs:
           KSUN: ${{ inputs['ksun-variant'] }}
           SUKISU: ${{ inputs['sukisu-variant'] }}
           BAKASU: ${{ inputs['bakasu-variant'] }}
-          FINASU: ${{ inputs['finasu-variant'] }}
           UI85: ${{ inputs['oneui-85'] }}
           UI8: ${{ inputs['oneui-8'] }}
           UI7: ${{ inputs['oneui-7'] }}
@@ -164,7 +161,6 @@ jobs:
           [ "$KSUN"   = "true" ] && variants+=("KSUN")
           [ "$SUKISU" = "true" ] && variants+=("SUKISU")
           [ "$BAKASU" = "true" ] && variants+=("BAKASU")
-          [ "$FINASU" = "true" ] && variants+=("FINASU")
 
           versions=()
           [ "$UI85" = "true" ] && versions+=("8.5")
