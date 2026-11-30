@@ -6,15 +6,7 @@ permissions:
 on:
   workflow_dispatch:
     inputs:
-        welcome:
-          description: "Workflow Made by @Zaahen7"
-          type: choice
-          options:
-            - "Check OneUi versions below"
-          default: "Check OneUI versions below"
-          required: true
-
-    # One UI versions (se pueden marcar varias)
+    # One UI versions (multiple can be selected)
         oneui-85:
           description: "One UI 8.5"
           type: boolean
@@ -48,7 +40,7 @@ on:
           default: KSU
 
         clean-variant:
-          description: "Clean (sin root)"
+          description: "Clean (no root)"
           type: boolean
           default: true
 
@@ -146,30 +138,26 @@ jobs:
       - id: matrix
         env:
           CLEAN: ${{ inputs['clean-variant'] }}
-          KSU: ${{ inputs['ksu-variant'] }}
-          KSUN: ${{ inputs['ksun-variant'] }}
-          SUKISU: ${{ inputs['sukisu-variant'] }}
-          BAKASU: ${{ inputs['bakasu-variant'] }}
+          ROOT: ${{ inputs['root-variant'] }}
           UI85: ${{ inputs['oneui-85'] }}
           UI8: ${{ inputs['oneui-8'] }}
           UI7: ${{ inputs['oneui-7'] }}
           UI61: ${{ inputs['oneui-61'] }}
         run: |
           variants=()
-          [ "$CLEAN"  = "true" ] && variants+=("CLEAN")
-          [ "$KSU"    = "true" ] && variants+=("KSU")
-          [ "$KSUN"   = "true" ] && variants+=("KSUN")
-          [ "$SUKISU" = "true" ] && variants+=("SUKISU")
-          [ "$BAKASU" = "true" ] && variants+=("BAKASU")
+          if [ "$CLEAN" = "true" ]; then variants+=("CLEAN"); fi
+          if [ "$ROOT" != "None" ]; then variants+=("$ROOT"); fi
 
           # Ascending order by One UI version
           versions=()
-          [ "$UI61" = "true" ] && versions+=("6.1")
-          [ "$UI7"  = "true" ] && versions+=("7")
-          [ "$UI8"  = "true" ] && versions+=("8")
-          [ "$UI85" = "true" ] && versions+=("8.5")
+          if [ "$UI61" = "true" ]; then versions+=("6.1"); fi
+          if [ "$UI7"  = "true" ]; then versions+=("7");   fi
+          if [ "$UI8"  = "true" ]; then versions+=("8");   fi
+          if [ "$UI85" = "true" ]; then versions+=("8.5"); fi
 
-          to_json() { [ "$#" -eq 0 ] && echo '[]' || printf '%s\n' "$@" | jq -R . | jq -sc .; }
+          to_json() {
+            if [ "$#" -eq 0 ]; then echo '[]'; else printf '%s\n' "$@" | jq -R . | jq -sc .; fi
+          }
 
           echo "variants=$(to_json "${variants[@]}")" >> "$GITHUB_OUTPUT"
           echo "oneui=$(to_json "${versions[@]}")"    >> "$GITHUB_OUTPUT"
@@ -244,7 +232,7 @@ jobs:
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
-          # El nombre del artifact debe tener este formato (ver nota abajo)
+          # Artifact names must follow this format: GutsKernel_OneUI-<version>_<variant>...
           pattern: GutsKernel_OneUI-${{ matrix.oneui }}_*
           path: build-artifacts
           if-no-files-found: error
