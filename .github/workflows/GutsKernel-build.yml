@@ -39,11 +39,7 @@ on:
           type: boolean
           default: true
           
-        finasu-variant:
-          description: "Fina-SU"
-          type: boolean
-          default: true
-        
+
         oneui-version:
           description: "One UI Version"
           required: true
@@ -147,25 +143,23 @@ jobs:
   build-kernel:
     name: GutsKernel One UI ${{ inputs['oneui-version'] }} - ${{ matrix.variant }}
     needs: get-date
-    if: ${{ inputs['clean-variant'] || inputs['ksu-variant'] || inputs['ksun-variant'] || inputs['sukisu-variant'] || inputs['bakasu-variant'] || inputs['finasu-variant'] }}
+    if: ${{ inputs['clean-variant'] || inputs['ksu-variant'] || inputs['ksun-variant'] || inputs['sukisu-variant'] || inputs['bakasu-variant'] }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         variant: >-
           ${{ fromJSON(format(
-            '[{0}{1}{2}{3}{4}{5}]',
+            '[{0}{1}{2}{3}{4}]',
             inputs['clean-variant'] && '"CLEAN"' ||
               inputs['ksu-variant'] && '"KSU"' ||
               inputs['ksun-variant'] && '"KSUN"' ||
               inputs['sukisu-variant'] && '"SUKISU"' ||
-              inputs['bakasu-variant'] && '"BAKASU"' ||
-              inputs['finasu-variant'] && '"FINASU"' ||  '"CLEAN"',
+              inputs['bakasu-variant'] && '"BAKASU"' || '"CLEAN"',
             inputs['ksu-variant'] && inputs['clean-variant'] && ',"KSU"' || '',
             inputs['ksun-variant'] && (inputs['clean-variant'] || inputs['ksu-variant']) && ',"KSUN"' || '',
             inputs['sukisu-variant'] && (inputs['clean-variant'] || inputs['ksu-variant'] || inputs['ksun-variant']) && ',"SUKISU"' || '',
-            inputs['bakasu-variant'] && (inputs['clean-variant'] || inputs['ksu-variant'] || inputs['ksun-variant'] || inputs['sukisu-variant']) && ',"BAKASU"' || '',
-            inputs['finasu-variant'] && (inputs['clean-variant'] || inputs['ksu-variant'] || inputs['ksun-variant'] || inputs['sukisu-variant'] || inputs['bakasu-variant']) && ',"FINASU"' || ''
+            inputs['bakasu-variant'] && (inputs['clean-variant'] || inputs['ksu-variant'] || inputs['ksun-variant'] || inputs['sukisu-variant']) && ',"BAKASU"' || ''
           )) }}
     
     env:

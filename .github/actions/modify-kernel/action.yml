@@ -67,7 +67,6 @@ runs:
         KSUN_SUSFS_REPO: "https://github.com/pershoot/KernelSU-Next"
         SUKISU_REPO: "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
         BAKASU_REPO: "https://github.com/Baka-SU/BakaSU"
-        FINASU_REPO: "https://github.com/LyraVoid/FinaSU"
         # Custom KernelSU commit (Works for all KSU variants, empty = latest)
         CUSTOM_KSU_COMMIT: "57f6030c8d4c8b3f11642bfaf279d99570e7aaec"
       run: |
@@ -93,8 +92,6 @@ runs:
             if [ "$ENABLE_SUSFS" == "true" ]; then BRANCH="builtin"; else BRANCH="main"; fi ;;
           BAKASU)
             NAME="BakaSU"; REPO="$BAKASU_REPO"; DIR="KernelSU"; BRANCH="main" ;;
-          FINASU)
-            NAME="FinaSU"; REPO="$FINASU_REPO"; DIR="FinaSU"; BRANCH="master"; USE_TAG=true ;;
           *)
             echo "::error::Unknown variant: $VARIANT"; exit 1 ;;
         esac
@@ -148,15 +145,6 @@ runs:
         if [ "$VARIANT" == "SUKISU" ]; then
           kconfig disable CONFIG_KPM
         fi
-
-    - name: FinaSU manager certificate
-      if: ${{ inputs['kernel-variant'] == 'FINASU' }}
-      shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}   # Optional
-      run: |
-        set -euo pipefail
-        python3 "$GITHUB_ACTION_PATH/extract-finasu-manager-cert.py" --ksu-dir "$KSU_DIR"
 
     - name: Calculate ${{ inputs['kernel-variant'] }} Version
       if: ${{ inputs['kernel-variant'] != 'CLEAN' }}
@@ -245,25 +233,9 @@ runs:
         python3 "$GITHUB_ACTION_PATH/susfs-fix.py" --oneui "$ONEUI_VERSION" --patch "$KERNEL_DIR/$SUSFS_PATCH"
         echo "::endgroup::"
 
-        if [ "$VARIANT" == "FINASU" ]; then
-          echo "::group::FinaSU: pre-patch verification and normalization"
-          bash "$GITHUB_ACTION_PATH/finasu-susfs-fix.sh" pre
-          echo "::endgroup::"
-        fi
-
         apply_susfs_patch "$SUSFS_PATCH" "SUSFS"
 
-        if [ "$VARIANT" == "FINASU" ]; then
-          echo "::group::FinaSU: post-patch fixes"
-          bash "$GITHUB_ACTION_PATH/finasu-susfs-fix.sh" post
-          echo "::endgroup::"
-
-          echo "::group::FinaSU: SUSFS configuration"
-          bash "$GITHUB_ACTION_PATH/finasu-susfs-fix.sh" config
-          echo "::endgroup::"
-        else
-          kconfig enable CONFIG_KSU_SUSFS
-        fi
+        kconfig enable CONFIG_KSU_SUSFS
 
         echo "SUSFS_SHA=$SUSFS_SHA" >> "$GITHUB_ENV"
         echo "✅ SUSFS installed successfully."
@@ -359,10 +331,7 @@ runs:
           CONFIG_TMPFS_POSIX_ACL
 
     - name: Add built-in VFS support for Hybrid-Mount MetaModule
-      if: ${{
-            (inputs['kernel-variant'] != 'CLEAN' && inputs['kernel-variant'] != 'FINASU')
-            && inputs['vfs-support'] == 'Hybrid-Mount'
-           }}
+      if: ${{ inputs['kernel-variant'] != 'CLEAN' && inputs['vfs-support'] == 'Hybrid-Mount' }}
       shell: bash
       env:
         HYBRIDMOUNT_DIR: "${{ env.KERNEL_DIR }}/meta-hybrid_mount"
@@ -387,11 +356,7 @@ runs:
         echo "✅ Hybrid Mount installed successfully."
 
     - name: Add built-in VFS support for NoMount MetaModule
-      if: ${{
-            (inputs['kernel-variant'] != 'CLEAN' && inputs['vfs-support'] == 'NoMount')
-            ||
-            (inputs['kernel-variant'] == 'FINASU' && inputs['vfs-support'] != 'Disabled')
-          }}
+      if: ${{ inputs['kernel-variant'] != 'CLEAN' && inputs['vfs-support'] == 'NoMount' }}
       shell: bash
       env:
         NOMOUNT_DIR: "${{ env.KERNEL_DIR }}/nomount"
@@ -456,7 +421,6 @@ runs:
           KSUN)   KSU_VARIANT="KernelSU-Next" ;;
           SUKISU) KSU_VARIANT="SukiSU Nova" ;;
           BAKASU) KSU_VARIANT="BakaSU" ;;
-          FINASU) KSU_VARIANT="FinaSU" ;;
           *)
             echo "::error::Unknown variant: $VARIANT"
             exit 1
