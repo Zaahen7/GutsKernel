@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared helpers for action.yml. Usage: source "$GITHUB_ACTION_PATH/action-helpers.sh"
+# Shared helpers for action.yml. Usage: source "$GITHUB_ACTION_PATH/helpers.sh"
 # Requires KERNEL_DIR and DEFCONFIG in the environment (set by the calling workflow).
 
 # kconfig <enable|disable> CONFIG_A CONFIG_B ...
