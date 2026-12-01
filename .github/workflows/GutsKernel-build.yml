@@ -46,6 +46,7 @@ on:
         required: true
         type: choice
         options:
+          - "9"
           - "8.5"
           - "8"
           - "7"
