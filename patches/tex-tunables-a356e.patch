@@ -1,0 +1,81 @@
+diff --git a/kernel/sched/ems/core.c b/kernel/sched/ems/core.c
+index 897211456..06cc74b84 100644
+--- a/kernel/sched/ems/core.c
++++ b/kernel/sched/ems/core.c
+@@ -4,6 +4,7 @@
+  * Copyright (C) 2020 Samsung Electronics Co., Ltd
+  */
+ 
++#include <linux/moduleparam.h>
+ #include <dt-bindings/soc/samsung/ems.h>
+ 
+ #include "../sched.h"
+@@ -23,6 +24,23 @@ struct {
+ 	int prio;
+ } tex;
+ 
++/* Runtime tunables: /sys/module/ems/parameters/ */
++static unsigned int tex_window_ns = TEX_WINDOW;
++module_param(tex_window_ns, uint, 0644);
++static unsigned int tex_window_count = TEX_WINDOW_COUNT;
++module_param(tex_window_count, uint, 0644);
++
++static unsigned int tex_window(void)
++{
++	return clamp(READ_ONCE(tex_window_ns), 1000000U, 50000000U);
++}
++
++/* 0 disables the TEX queue jump once a task has slept */
++static unsigned int tex_chances(void)
++{
++	return min(READ_ONCE(tex_window_count), 10U);
++}
++
+ bool is_boosted_tex_task(struct task_struct *p)
+ {
+ 	if (ems_boosted_tex(p))
+@@ -159,7 +177,7 @@ void tex_dequeue_task(struct task_struct *p, int cpu)
+ 
+ 	if (p->__state != TASK_RUNNING) {
+ 		ems_tex_runtime(p) = 0;
+-		ems_tex_chances(p) = TEX_WINDOW_COUNT;
++		ems_tex_chances(p) = tex_chances();
+ 	}
+ }
+ 
+@@ -290,7 +308,7 @@ out:
+ static void tex_adjust_window(struct task_struct *p)
+ {
+ 	u64 remainder;
+-	int nr_expired = div64_u64_rem(ems_tex_runtime(p), TEX_WINDOW, &remainder);
++	int nr_expired = div64_u64_rem(ems_tex_runtime(p), tex_window(), &remainder);
+ 
+ 	if (nr_expired < ems_tex_chances(p)) {
+ 		ems_tex_chances(p) -= nr_expired;
+@@ -315,7 +333,7 @@ void tex_update_stats(struct rq *rq, struct task_struct *p)
+ 	ems_tex_runtime(p) += delta;
+ 	ems_tex_last_update(p) = now;
+ 
+-	if (ems_tex_runtime(p) < TEX_WINDOW) {
++	if (ems_tex_runtime(p) < tex_window()) {
+ 		trace_tex_update_stats(p, "stay");
+ 		return;
+ 	}
+@@ -400,7 +418,7 @@ void tex_do_yield(struct task_struct *p)
+ 
+ 	ems_tex_level(p) = NOT_TEX;
+ 	ems_tex_runtime(p) = 0;
+-	ems_tex_chances(p) = TEX_WINDOW_COUNT;
++	ems_tex_chances(p) = tex_chances();
+ }
+ 
+ static int tex_emstune_notifier_call(struct notifier_block *nb,
+@@ -428,7 +446,7 @@ void tex_task_init(struct task_struct *p)
+ 	ems_tex_level(p) = NOT_TEX;
+ 	ems_tex_last_update(p) = 0;
+ 	ems_tex_runtime(p) = 0;
+-	ems_tex_chances(p) = TEX_WINDOW_COUNT;
++	ems_tex_chances(p) = tex_chances();
+ 	ems_prio_tex(p) = 0;
+ 
+ 	ems_boosted_tex(p) = 0;
