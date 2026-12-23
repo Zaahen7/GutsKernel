@@ -165,6 +165,13 @@ runs:
             VERSION_OFFSET=30996         # 30000 + 996
             COUNT_REF="refs/remotes/origin/main"  # SukiSU counts the tip of main
             ;;
+          KSUN)
+            COUNT_DIR="$RUNNER_TEMP/KernelSU-Next"
+            git clone --depth=1 --branch dev \
+              https://github.com/KernelSU-Next/KernelSU-Next.git \
+              "$COUNT_DIR"
+            COUNT_REF="HEAD"
+            ;;
         esac
 
         KSU_COMMIT_COUNT=$(git -C "$KSU_DIR" rev-list --count "$COUNT_REF")
