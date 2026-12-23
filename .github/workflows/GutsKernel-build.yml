@@ -79,6 +79,11 @@ on:
         type: boolean
         default: true
 
+      bore-sched:
+        description: "Enable Bore Scheduler (TEST)"
+        type: boolean
+        default: false
+
       bbg:
         description: "Enable Baseband Guard"
         type: boolean
@@ -199,6 +204,7 @@ jobs:
           apply-kpatches: ${{ inputs['kernel-patches'] }}
           kernel-variant: ${{ matrix.variant }}
           enable-susfs: ${{ inputs['susfs'] }}
+          enable-bore: ${{ inputs['bore-sched'] }}
           enable-bbg: ${{ inputs['bbg'] }}
           enable-netsch: ${{ inputs['netsch'] }}
           enable-bbrv3: ${{ inputs['bbrv3'] }}
