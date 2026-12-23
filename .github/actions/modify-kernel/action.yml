@@ -10,6 +10,8 @@ inputs:
     description: "Enable SUSFS"
   apply-kpatches:
     description: "Apply optimization patches"
+  enable-bore:
+    description: "Enable BORE scheduler"
   enable-bbg:
     description: "Enable Baseband Guard"
   enable-netsch:
@@ -265,6 +267,21 @@ runs:
           apply_patch "$patch"
         done
 
+    - name: Enable BORE Scheduler
+      if: ${{ inputs['enable-bore'] == 'true' }}
+      shell: bash
+      env:
+        BORE_PATCH: "${{ github.action_path }}/bore-7.1.0-lite-linux5.15.patch"
+      run: |
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/helpers.sh"
+
+        cd "$KERNEL_DIR"
+        apply_patch "$BORE_PATCH"
+
+        kconfig enable \
+          CONFIG_SCHED_BORE=y
+        
     - name: Enable Baseband Guard
       if: ${{ inputs['enable-bbg'] == 'true' }}
       shell: bash
