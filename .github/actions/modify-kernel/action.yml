@@ -271,7 +271,7 @@ runs:
       if: ${{ inputs['enable-bore'] == 'true' }}
       shell: bash
       env:
-        BORE_PATCH: "${{ github.action_path }}/bore-7.1.0-lite-linux5.15.patch"
+        BORE_PATCH: "${{ github.action_path }}/bore-lite-7.0.6.patch"
       run: |
         set -euo pipefail
         source "$GITHUB_ACTION_PATH/helpers.sh"
