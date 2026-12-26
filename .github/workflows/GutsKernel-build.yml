@@ -128,6 +128,12 @@ on:
           - Release
         default: Actions
 
+      zip-identity:
+        description: "Optional identifier to append to the ZIP file name"
+        required: false
+        type: string
+        default: ""
+
 # One queue per One UI version: allows building 8.5 and 7 in parallel
 concurrency:
   group: GutsKernels-${{ github.ref }}-${{ inputs['oneui-version'] }}
@@ -221,6 +227,7 @@ jobs:
         uses: ./.github/actions/upload-artifacts
         with:
           kernel-variant: ${{ matrix.variant }}
+          zip-identity: ${{ inputs['zip-identity'] }}
 
   Artifacts2Release:
     name: Upload Artifacts to Release
