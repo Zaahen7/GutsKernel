@@ -67,7 +67,7 @@ runs:
         KSU_REPO: "https://github.com/tiann/KernelSU"
         KSUN_REPO: "https://github.com/KernelSU-Next/KernelSU-Next"
         KSUN_SUSFS_REPO: "https://github.com/pershoot/KernelSU-Next"
-        SUKISU_REPO: "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
+        SUKISU_REPO: "https://git.nya.shirkneko.top:20003/shirkneko/SukiSU"
         BAKASU_REPO: "https://github.com/Baka-SU/BakaSU"
         # Custom KernelSU commit (Works for all KSU variants, empty = latest)
         CUSTOM_KSU_COMMIT: ""
