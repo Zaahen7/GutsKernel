@@ -1,0 +1,394 @@
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index 3d9a2c676..aa054746c 100644
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -730,6 +730,13 @@ struct kmap_ctrl {
+ #endif
+ };
+ 
++struct bore_penalty {
++	u16	prev;
++	u16	curr;
++	u16	penalty;
++	u16	pad;
++};
++
+ struct task_struct {
+ #ifdef CONFIG_THREAD_INFO_IN_TASK
+ 	/*
+@@ -1513,8 +1520,8 @@ struct task_struct {
+ 	struct callback_head		l1d_flush_kill;
+ #endif
+ 
+-	ANDROID_KABI_RESERVE(1);
+-	ANDROID_KABI_RESERVE(2);
++	ANDROID_KABI_USE(1, u64 bore_burst_time);
++	ANDROID_KABI_USE(2, struct bore_penalty bore_pen);
+ 	ANDROID_KABI_RESERVE(3);
+ 	ANDROID_KABI_RESERVE(4);
+ 	ANDROID_KABI_RESERVE(5);
+diff --git a/include/linux/sched/sysctl.h b/include/linux/sched/sysctl.h
+index 75ded91f8..988ec9460 100644
+--- a/include/linux/sched/sysctl.h
++++ b/include/linux/sched/sysctl.h
+@@ -16,6 +16,16 @@ enum { sysctl_hung_task_timeout_secs = 0 };
+ 
+ extern unsigned int sysctl_sched_child_runs_first;
+ 
++#ifdef CONFIG_SCHED_BORE
++extern unsigned int sysctl_sched_bore;
++extern unsigned int sysctl_sched_burst_penalty_offset;
++extern unsigned int sysctl_sched_burst_penalty_scale;
++int sched_burst_handler(struct ctl_table *table, int write, void *buffer,
++			size_t *lenp, loff_t *ppos);
++int sched_bore_handler(struct ctl_table *table, int write, void *buffer,
++		       size_t *lenp, loff_t *ppos);
++#endif
++
+ enum sched_tunable_scaling {
+ 	SCHED_TUNABLESCALING_NONE,
+ 	SCHED_TUNABLESCALING_LOG,
+diff --git a/init/Kconfig b/init/Kconfig
+index 6139a45f6..1b868fcaf 100644
+--- a/init/Kconfig
++++ b/init/Kconfig
+@@ -1302,6 +1302,13 @@ config CHECKPOINT_RESTORE
+ 
+ 	  If unsure, say N here.
+ 
++config SCHED_BORE
++	bool "BORE (Burst-Oriented Response Enhancer)"
++	default y
++	help
++	  Lower the weight of tasks that run for long bursts without sleeping.
++	  Can be turned off at run time with kernel.sched_bore=0.
++
+ config SCHED_AUTOGROUP
+ 	bool "Automatic process group scheduling"
+ 	select CGROUPS
+diff --git a/kernel/sched/Makefile b/kernel/sched/Makefile
+index 62fb382cc..053f3b4e1 100644
+--- a/kernel/sched/Makefile
++++ b/kernel/sched/Makefile
+@@ -28,6 +28,7 @@ obj-y += wait.o wait_bit.o swait.o completion.o
+ 
+ obj-$(CONFIG_SMP) += cpupri.o cpudeadline.o topology.o stop_task.o pelt.o
+ obj-$(CONFIG_SCHED_AUTOGROUP) += autogroup.o
++obj-$(CONFIG_SCHED_BORE) += bore.o
+ obj-$(CONFIG_SCHEDSTATS) += stats.o
+ obj-$(CONFIG_SCHED_DEBUG) += debug.o
+ obj-$(CONFIG_CGROUP_CPUACCT) += cpuacct.o
+diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c
+new file mode 100644
+index 000000000..57e5bbd4f
+--- /dev/null
++++ b/kernel/sched/bore.c
+@@ -0,0 +1,145 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * BORE (Burst-Oriented Response Enhancer), reduced port of 7.0.6 to 5.15 + EEVDF.
++ * Original work: Copyright (C) 2021-2025 Masahito Suzuki <firelzrd@gmail.com>
++ *
++ * A task that keeps using the CPU without sleeping gets a growing penalty,
++ * which lowers its load weight. The burst restarts when it sleeps or yields.
++ */
++#include <linux/sched/task.h>
++#include "sched.h"
++
++#define BORE_MAX_PENALTY	((40U << 8) - 1)
++
++unsigned int __read_mostly sysctl_sched_bore = 1;
++/* bursts under 2^(offset - 1) ns are free: 24 is ~8 ms, 25 is ~16 ms */
++unsigned int __read_mostly sysctl_sched_burst_penalty_offset = 24;
++/* strength of the penalty, /1024 */
++unsigned int __read_mostly sysctl_sched_burst_penalty_scale = 1536;
++
++/* log2(v) + 1 in 8-bit fixed point */
++static u32 log2p1_fp8(u64 v)
++{
++	int clz;
++
++	if (unlikely(!v))
++		return 0;
++	clz = __builtin_clzll(v);
++	return ((64 - clz) << 8) | (u32)((v << clz) << 1 >> 56);
++}
++
++static u16 calc_burst_penalty(u64 burst_time)
++{
++	s32 offset = READ_ONCE(sysctl_sched_burst_penalty_offset) << 8;
++	s32 diff = (s32)log2p1_fp8(burst_time) - offset;
++	u32 penalty = max_t(s32, diff, 0) *
++		      READ_ONCE(sysctl_sched_burst_penalty_scale) >> 10;
++
++	return min_t(u32, penalty, BORE_MAX_PENALTY);
++}
++
++/* static priority (0..39) plus the burst penalty */
++int bore_prio(struct task_struct *p)
++{
++	int prio = p->static_prio - MAX_RT_PRIO;
++
++	if (READ_ONCE(sysctl_sched_bore) && !(p->flags & PF_KTHREAD))
++		prio += p->bore_pen.penalty >> 8;
++
++	return min(prio, NICE_WIDTH - 1);
++}
++
++static void bore_set_penalty(struct task_struct *p, u16 penalty)
++{
++	int old = bore_prio(p), new;
++
++	p->bore_pen.penalty = penalty;
++	new = bore_prio(p);
++	if (new != old && !task_has_idle_policy(p))
++		reweight_task(p, new);
++}
++
++/* called from update_curr() with the rq lock held */
++void bore_run(struct task_struct *p, u64 delta_exec)
++{
++	p->bore_burst_time += delta_exec;
++	p->bore_pen.curr = calc_burst_penalty(p->bore_burst_time);
++
++	if (p->bore_pen.curr > p->bore_pen.penalty)
++		bore_set_penalty(p, p->bore_pen.curr);
++}
++
++void bore_restart_burst(struct task_struct *p)
++{
++	u32 prev = p->bore_pen.prev, curr = p->bore_pen.curr;
++
++	/* rise halfway, fall at once */
++	prev = curr > prev ? prev + (curr - prev + 1) / 2 : curr;
++
++	p->bore_pen.prev = prev;
++	p->bore_pen.curr = 0;
++	p->bore_burst_time = 0;
++	bore_set_penalty(p, prev);
++}
++
++/* a child keeps the penalty (and so the weight) of its parent */
++void bore_fork(struct task_struct *p)
++{
++	p->bore_burst_time = 0;
++	p->bore_pen.curr = 0;
++	p->bore_pen.prev = p->bore_pen.penalty;
++}
++
++#ifdef CONFIG_SYSCTL
++/* apply the current settings to every existing fair task */
++static void bore_update_all(bool recalc)
++{
++	struct task_struct *g, *p;
++
++	read_lock(&tasklist_lock);
++	for_each_process_thread(g, p) {
++		struct rq_flags rf;
++		struct rq *rq = task_rq_lock(p, &rf);
++
++		if (p->sched_class == &fair_sched_class &&
++		    !task_has_idle_policy(p)) {
++			update_rq_clock(rq);
++			/* settle the running task before picking its weight */
++			if (task_current(rq, p))
++				p->sched_class->update_curr(rq);
++			if (recalc) {
++				/* old history was scored with old settings */
++				p->bore_pen.curr =
++					calc_burst_penalty(p->bore_burst_time);
++				p->bore_pen.prev = 0;
++				p->bore_pen.penalty = p->bore_pen.curr;
++			}
++			reweight_task(p, bore_prio(p));
++		}
++		task_rq_unlock(rq, p, &rf);
++	}
++	read_unlock(&tasklist_lock);
++}
++
++int sched_bore_handler(struct ctl_table *table, int write, void *buffer,
++		       size_t *lenp, loff_t *ppos)
++{
++	int ret = proc_douintvec_minmax(table, write, buffer, lenp, ppos);
++
++	if (!ret && write)
++		bore_update_all(false);
++
++	return ret;
++}
++
++int sched_burst_handler(struct ctl_table *table, int write, void *buffer,
++			size_t *lenp, loff_t *ppos)
++{
++	int ret = proc_douintvec_minmax(table, write, buffer, lenp, ppos);
++
++	if (!ret && write)
++		bore_update_all(true);
++
++	return ret;
++}
++#endif
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
+index f0a25c3eb..275d0f3af 100644
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -1240,7 +1240,7 @@ int tg_nop(struct task_group *tg, void *data)
+ 
+ static void set_load_weight(struct task_struct *p, bool update_load)
+ {
+-	int prio = p->static_prio - MAX_RT_PRIO;
++	int prio = bore_prio(p);
+ 	struct load_weight *load = &p->se.load;
+ 
+ 	/*
+@@ -4358,6 +4358,7 @@ static void __sched_fork(unsigned long clone_flags, struct task_struct *p)
+ 	p->se.deadline			= 0;
+ 	p->se.min_vruntime		= 0;
+ 	p->se.slice			= sysctl_sched_base_slice;
++	bore_fork(p);
+ 	INIT_LIST_HEAD(&p->se.group_node);
+ 
+ #ifdef CONFIG_FAIR_GROUP_SCHED
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
+index 449533cb8..427537782 100644
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -1073,6 +1073,10 @@ static void update_curr(struct cfs_rq *cfs_rq)
+ 	}
+ 
+ 	account_cfs_rq_runtime(cfs_rq, delta_exec);
++
++	/* last: it may reweight curr, which calls back into update_curr() */
++	if (entity_is_task(curr))
++		bore_run(task_of(curr), delta_exec);
+ }
+ 
+ static void update_curr_fair(struct rq *rq)
+@@ -3316,6 +3320,7 @@ static void reweight_entity(struct cfs_rq *cfs_rq, struct sched_entity *se,
+ 	bool curr = cfs_rq->curr == se;
+ 
+ 	u64 avruntime = 0;
++	bool protect = false;
+ 
+ 	if (se->on_rq) {
+ 		/* commit outstanding execution time */
+@@ -3323,14 +3328,19 @@ static void reweight_entity(struct cfs_rq *cfs_rq, struct sched_entity *se,
+ 		avruntime = avg_vruntime(cfs_rq);
+ 		if (!curr)
+ 			__dequeue_entity(cfs_rq, se);
++		else
++			protect = se->vlag == se->deadline;
+ 		update_load_sub(&cfs_rq->load, se->load.weight);
+ 	}
+ 	dequeue_load_avg(cfs_rq, se);
+ 
+-	if (se->on_rq)
++	if (se->on_rq) {
+ 		reweight_eevdf(cfs_rq, se, avruntime, weight);
+-	else
++		if (protect)
++			se->vlag = se->deadline;
++	} else {
+ 		se->vlag = div_s64(se->vlag * se->load.weight, weight);
++	}
+ 
+ 	update_load_set(&se->load, weight);
+ 
+@@ -6197,6 +6207,16 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
+ 
+ 	util_est_dequeue(&rq->cfs, p);
+ 
++	/* a voluntary sleep ends the burst */
++	if ((flags & DEQUEUE_SLEEP) &&
++	    (p->in_iowait ||
++	     !(READ_ONCE(p->__state) & (TASK_UNINTERRUPTIBLE |
++					TASK_RTLOCK_WAIT)))) {
++		if (cfs_rq_of(se)->curr == se)
++			update_curr(cfs_rq_of(se));
++		bore_restart_burst(p);
++	}
++
+ 	for_each_sched_entity(se) {
+ 		cfs_rq = cfs_rq_of(se);
+ 		dequeue_entity(cfs_rq, se, flags);
+@@ -7944,6 +7964,7 @@ static void yield_task_fair(struct rq *rq)
+ 		 * Update run-time statistics of the 'current'.
+ 		 */
+ 		update_curr(cfs_rq);
++	bore_restart_burst(curr);
+ 		/*
+ 		 * Tell update_rq_clock() that we've just updated,
+ 		 * so we don't do microscopic update in schedule()
+diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
+index 643ac45f2..e4d618906 100644
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -2369,6 +2369,21 @@ extern void init_sched_dl_class(void);
+ extern void init_sched_rt_class(void);
+ extern void init_sched_fair_class(void);
+ 
++#ifdef CONFIG_SCHED_BORE
++extern int bore_prio(struct task_struct *p);
++extern void bore_run(struct task_struct *p, u64 delta_exec);
++extern void bore_restart_burst(struct task_struct *p);
++extern void bore_fork(struct task_struct *p);
++#else
++static inline int bore_prio(struct task_struct *p)
++{
++	return p->static_prio - MAX_RT_PRIO;
++}
++static inline void bore_run(struct task_struct *p, u64 delta_exec) { }
++static inline void bore_restart_burst(struct task_struct *p) { }
++static inline void bore_fork(struct task_struct *p) { }
++#endif
++
+ extern void reweight_task(struct task_struct *p, int prio);
+ 
+ extern void resched_curr(struct rq *rq);
+diff --git a/kernel/sysctl.c b/kernel/sysctl.c
+index 305793c1c..2c7c7668e 100644
+--- a/kernel/sysctl.c
++++ b/kernel/sysctl.c
+@@ -1766,7 +1766,41 @@ int proc_do_static_key(struct ctl_table *table, int write,
+ 	return ret;
+ }
+ 
++#ifdef CONFIG_SCHED_BORE
++static unsigned int bore_max_offset = 63;
++static unsigned int bore_max_scale = 4095;
++#endif
++
+ static struct ctl_table kern_table[] = {
++#ifdef CONFIG_SCHED_BORE
++	{
++		.procname	= "sched_bore",
++		.data		= &sysctl_sched_bore,
++		.maxlen		= sizeof(unsigned int),
++		.mode		= 0644,
++		.proc_handler	= sched_bore_handler,
++		.extra1		= SYSCTL_ZERO,
++		.extra2		= SYSCTL_ONE,
++	},
++	{
++		.procname	= "sched_burst_penalty_offset",
++		.data		= &sysctl_sched_burst_penalty_offset,
++		.maxlen		= sizeof(unsigned int),
++		.mode		= 0644,
++		.proc_handler	= sched_burst_handler,
++		.extra1		= SYSCTL_ZERO,
++		.extra2		= &bore_max_offset,
++	},
++	{
++		.procname	= "sched_burst_penalty_scale",
++		.data		= &sysctl_sched_burst_penalty_scale,
++		.maxlen		= sizeof(unsigned int),
++		.mode		= 0644,
++		.proc_handler	= sched_burst_handler,
++		.extra1		= SYSCTL_ZERO,
++		.extra2		= &bore_max_scale,
++	},
++#endif
+ 	{
+ 		.procname	= "sched_child_runs_first",
+ 		.data		= &sysctl_sched_child_runs_first,
