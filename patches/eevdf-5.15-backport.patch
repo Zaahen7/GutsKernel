@@ -53,7 +53,7 @@ index 3d1b5810c..54ee33f46 100755
  	P(sysctl_sched_features);
  #undef PN
 diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
-index a1bfc74dd..449533cb8 100644
+index a1bfc74dd..256993b9d 100644
 --- a/kernel/sched/fair.c
 +++ b/kernel/sched/fair.c
 @@ -21,6 +21,7 @@
@@ -100,7 +100,8 @@ index a1bfc74dd..449533cb8 100644
 -				struct sched_entity *b)
 +static inline bool entity_before(const struct sched_entity *a,
 +				 const struct sched_entity *b)
-+{
+ {
+-	return (s64)(a->vruntime - b->vruntime) < 0;
 +	/*
 +	 * Tiebreak on vruntime seems unnecessary since it can
 +	 * hardly happen.
@@ -109,8 +110,7 @@ index a1bfc74dd..449533cb8 100644
 +}
 +
 +static inline s64 entity_key(struct cfs_rq *cfs_rq, struct sched_entity *se)
- {
--	return (s64)(a->vruntime - b->vruntime) < 0;
++{
 +	return (s64)(se->vruntime - cfs_rq->min_vruntime);
  }
  
@@ -688,37 +688,59 @@ index a1bfc74dd..449533cb8 100644
  
  	/* return excess runtime on last dequeue */
  	return_cfs_rq_runtime(cfs_rq);
-@@ -4626,10 +4853,10 @@ check_preempt_tick(struct cfs_rq *cfs_rq, struct sched_entity *curr)
- 	s64 delta;
- 	bool skip_preempt = false;
+@@ -4615,51 +4842,6 @@ dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
+ 		update_min_vruntime(cfs_rq);
+ }
  
+-/*
+- * Preempt the current task with a newly woken task if needed:
+- */
+-static void
+-check_preempt_tick(struct cfs_rq *cfs_rq, struct sched_entity *curr)
+-{
+-	unsigned long ideal_runtime, delta_exec;
+-	struct sched_entity *se;
+-	s64 delta;
+-	bool skip_preempt = false;
+-
 -	ideal_runtime = sched_slice(cfs_rq, curr);
-+	ideal_runtime = curr->slice;
- 	delta_exec = curr->sum_exec_runtime - curr->prev_sum_exec_runtime;
- 	trace_android_rvh_check_preempt_tick(current, &ideal_runtime, &skip_preempt,
+-	delta_exec = curr->sum_exec_runtime - curr->prev_sum_exec_runtime;
+-	trace_android_rvh_check_preempt_tick(current, &ideal_runtime, &skip_preempt,
 -			delta_exec, cfs_rq, curr, sysctl_sched_min_granularity);
-+			delta_exec, cfs_rq, curr, sysctl_sched_base_slice);
- 	if (skip_preempt)
- 		return;
- 	if (delta_exec > ideal_runtime) {
-@@ -4647,12 +4874,14 @@ check_preempt_tick(struct cfs_rq *cfs_rq, struct sched_entity *curr)
- 	 * narrow margin doesn't have to wait for a full slice.
- 	 * This also mitigates buddy induced latencies under load.
- 	 */
+-	if (skip_preempt)
+-		return;
+-	if (delta_exec > ideal_runtime) {
+-		resched_curr(rq_of(cfs_rq));
+-		/*
+-		 * The current task ran long enough, ensure it doesn't get
+-		 * re-elected due to buddy favours.
+-		 */
+-		clear_buddies(cfs_rq, curr);
+-		return;
+-	}
+-
+-	/*
+-	 * Ensure that a task that missed wakeup preemption by a
+-	 * narrow margin doesn't have to wait for a full slice.
+-	 * This also mitigates buddy induced latencies under load.
+-	 */
 -	if (delta_exec < sysctl_sched_min_granularity)
-+	if (delta_exec < sysctl_sched_base_slice)
- 		return;
- 
- 	se = __pick_first_entity(cfs_rq);
+-		return;
+-
+-	se = __pick_first_entity(cfs_rq);
 -	delta = curr->vruntime - se->vruntime;
-+	if (!se)
-+		return;
- 
-+	delta = curr->vruntime - se->vruntime;
- 	if (delta < 0)
- 		return;
- 
-@@ -4674,6 +4903,11 @@ void set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
+-
+-	if (delta < 0)
+-		return;
+-
+-	if (delta > ideal_runtime)
+-		resched_curr(rq_of(cfs_rq));
+-}
+-
+ void set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
+ {
+ 	clear_buddies(cfs_rq, se);
+@@ -4674,6 +4856,11 @@ void set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
  		update_stats_wait_end(cfs_rq, se);
  		__dequeue_entity(cfs_rq, se);
  		update_load_avg(cfs_rq, se, UPDATE_TG);
@@ -730,7 +752,7 @@ index a1bfc74dd..449533cb8 100644
  	}
  
  	update_stats_curr_start(cfs_rq, se);
-@@ -4695,66 +4929,91 @@ void set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
+@@ -4695,66 +4882,91 @@ void set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
  }
  EXPORT_SYMBOL_GPL(set_next_entity);
  
@@ -763,26 +785,26 @@ index a1bfc74dd..449533cb8 100644
 -		goto done;
 +	if (curr && (!curr->on_rq || !entity_eligible(cfs_rq, curr)))
 +		curr = NULL;
-+
-+	/*
-+	 * RUN_TO_PARITY: protect the picked task until it has used up its
-+	 * request (deadline moves) or stops being eligible.
-+	 */
-+	if (eevdf_run_to_parity && curr && curr->vlag == curr->deadline)
-+		return curr;
  
  	/*
 -	 * If curr is set we have to see if its left of the leftmost entity
 -	 * still in the tree, provided there was anything in the tree at all.
-+	 * We can safely skip the tree walk if the leftmost entity (earliest
-+	 * deadline) is eligible.
++	 * RUN_TO_PARITY: protect the picked task until it has used up its
++	 * request (deadline moves) or stops being eligible.
  	 */
 -	if (!left || (curr && entity_before(curr, left)))
 -		left = curr;
-+	if (!se || (curr && entity_before(curr, se) && entity_eligible(cfs_rq, curr)))
-+		se = curr;
++	if (eevdf_run_to_parity && curr && curr->vlag == curr->deadline)
++		return curr;
  
 -	se = left; /* ideally we run the leftmost entity */
++	/*
++	 * We can safely skip the tree walk if the leftmost entity (earliest
++	 * deadline) is eligible.
++	 */
++	if (!se || (curr && entity_before(curr, se) && entity_eligible(cfs_rq, curr)))
++		se = curr;
++
 +	if (se && entity_eligible(cfs_rq, se))
 +		return se;
  
@@ -863,7 +885,16 @@ index a1bfc74dd..449533cb8 100644
  done:
  	return se;
  }
-@@ -7357,66 +7616,6 @@ balance_fair(struct rq *rq, struct task_struct *prev, struct rq_flags *rf)
+@@ -4816,8 +5028,6 @@ entity_tick(struct cfs_rq *cfs_rq, struct sched_entity *curr, int queued)
+ 		return;
+ #endif
+ 
+-	if (cfs_rq->nr_running > 1)
+-		check_preempt_tick(cfs_rq, curr);
+ 	trace_android_rvh_entity_tick(cfs_rq, curr);
+ }
+ 
+@@ -7357,66 +7567,6 @@ balance_fair(struct rq *rq, struct task_struct *prev, struct rq_flags *rf)
  }
  #endif /* CONFIG_SMP */
  
@@ -930,7 +961,7 @@ index a1bfc74dd..449533cb8 100644
  static void set_next_buddy(struct sched_entity *se)
  {
  	for_each_sched_entity(se) {
-@@ -7428,12 +7627,6 @@ static void set_next_buddy(struct sched_entity *se)
+@@ -7428,12 +7578,6 @@ static void set_next_buddy(struct sched_entity *se)
  	}
  }
  
@@ -943,7 +974,7 @@ index a1bfc74dd..449533cb8 100644
  /*
   * Preempt the current task with a newly woken task if needed:
   */
-@@ -7516,34 +7709,13 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
+@@ -7516,34 +7660,13 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
  	if (ignore)
  		return;
  
@@ -979,7 +1010,7 @@ index a1bfc74dd..449533cb8 100644
  }
  
  #ifdef CONFIG_SMP
-@@ -7780,7 +7952,7 @@ static void yield_task_fair(struct rq *rq)
+@@ -7780,7 +7903,7 @@ static void yield_task_fair(struct rq *rq)
  		rq_clock_skip_update(rq);
  	}
  
@@ -988,7 +1019,7 @@ index a1bfc74dd..449533cb8 100644
  }
  
  static bool yield_to_task_fair(struct rq *rq, struct task_struct *p)
-@@ -8025,8 +8197,7 @@ static int task_hot(struct task_struct *p, struct lb_env *env)
+@@ -8025,8 +8148,7 @@ static int task_hot(struct task_struct *p, struct lb_env *env)
  	 * Buddy candidates are cache hot:
  	 */
  	if (sched_feat(CACHE_HOT_BUDDY) && env->dst_rq->nr_running &&
@@ -998,7 +1029,7 @@ index a1bfc74dd..449533cb8 100644
  		return 1;
  
  	if (sysctl_sched_migration_cost == -1)
-@@ -11506,6 +11677,7 @@ static void task_fork_fair(struct task_struct *p)
+@@ -11506,6 +11628,7 @@ static void task_fork_fair(struct task_struct *p)
  	}
  
  	se->vruntime -= cfs_rq->min_vruntime;
@@ -1006,7 +1037,7 @@ index a1bfc74dd..449533cb8 100644
  	rq_unlock(rq, &rf);
  }
  
-@@ -11635,6 +11807,7 @@ static void detach_task_cfs_rq(struct task_struct *p)
+@@ -11635,6 +11758,7 @@ static void detach_task_cfs_rq(struct task_struct *p)
  		 */
  		place_entity(cfs_rq, se, 0);
  		se->vruntime -= cfs_rq->min_vruntime;
@@ -1014,7 +1045,7 @@ index a1bfc74dd..449533cb8 100644
  	}
  
  	detach_entity_cfs_rq(se);
-@@ -11647,8 +11820,10 @@ static void attach_task_cfs_rq(struct task_struct *p)
+@@ -11647,8 +11771,10 @@ static void attach_task_cfs_rq(struct task_struct *p)
  
  	attach_entity_cfs_rq(se);
  
