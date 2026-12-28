@@ -1,5 +1,5 @@
 # Workflow made by @Zaahen7
-name: Build GutsKernel
+name: Build GutsKernel BORE
 
 # Least-privilege defaults; the release job requests "write" on its own
 permissions:
