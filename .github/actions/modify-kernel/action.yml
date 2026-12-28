@@ -280,7 +280,7 @@ runs:
         apply_patch "$BORE_PATCH"
 
         kconfig enable \
-          CONFIG_SCHED_BORE=y
+          CONFIG_SCHED_BORE
         
     - name: Enable Baseband Guard
       if: ${{ inputs['enable-bbg'] == 'true' }}
