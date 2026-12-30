@@ -89,9 +89,6 @@ runs:
           "CONFIG_CRYPTO_$CRYPTO" "CONFIG_ZRAM_DEF_COMP_$COMP"
 
         echo "ZRAM configured: $ZRAM_COMPRESSOR"
-
-        # Check
-        grep -E '^CONFIG_(ZRAM|ZSMALLOC|ZRAM_DEF_COMP)=' .config
         
     - name: Install ${{ inputs['kernel-variant'] }}
       if: ${{ inputs['kernel-variant'] != 'CLEAN' }}
