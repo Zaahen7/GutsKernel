@@ -69,7 +69,7 @@ on:
         type: boolean
         default: true
 
-      zram-config:
+      zram_compressor:
         description: "Configure ZRAM compression algorithm"
         type: choice
         options:
@@ -217,7 +217,7 @@ jobs:
         uses: ./.github/actions/modify-kernel
         with:
           disable-securities: ${{ inputs['disable-securities'] }}
-          zram-config: ${{ inputs['zram-config'] }}
+          zram_compressor: ${{ inputs['zram_compressor'] }}
           apply-kpatches: ${{ inputs['kernel-patches'] }}
           kernel-variant: ${{ matrix.variant }}
           enable-susfs: ${{ inputs['susfs'] }}
