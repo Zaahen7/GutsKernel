@@ -4,8 +4,8 @@ description: Modify Kernel
 inputs:
   disable-securities:
     description: "Disable Samsung Securities"
-  enable-zstd:
-    description: "Enable ZSTD as default zram algorythm"
+  zram_compressor:
+    description: "ZRAM compression algorithm"
   kernel-variant:
     description: "Kernel variant"
   enable-susfs:
@@ -60,21 +60,38 @@ runs:
           CONFIG_FIVE \
           CONFIG_PROCA
 
-    - name: Enable ZSTD zram algorythm
-      if: ${{ inputs['enable-zstd'] }}
+    - name: Configure ZRAM compression algorithm
+      env:
+        ZRAM_COMPRESSOR: "${{ inputs.zram_compressor }}"
+        ZRAM_PATCH: "${{ github.action_path }}/zram-default-compressor.patch"
       shell: bash
       run: |
         set -euo pipefail
-        source "$GITHUB_ACTION_PATH/helpers.sh"
 
-        kconfig enable \
-        CONFIG_ZRAM \
-        CONFIG_ZRAM_DEF_COMP_ZSTD
-        
+        case "$ZRAM_COMPRESSOR" in
+          lzo-rle) echo "ZRAM: stock (lzo-rle), no changes"; exit 0 ;;
+          lzo)     COMP=LZO;  CRYPTO=LZO ;;
+          lz4)     COMP=LZ4;  CRYPTO=LZ4 ;;
+          zstd)    COMP=ZSTD; CRYPTO=ZSTD ;;
+          *) echo "::error::Unsupported ZRAM compressor: $ZRAM_COMPRESSOR"; exit 1 ;;
+        esac
+
+        source "$GITHUB_ACTION_PATH/helpers.sh"
+        (cd "$KERNEL_DIR" && apply_patch "$ZRAM_PATCH")
+
         kconfig disable \
-        CONFIG_ZRAM_DEF_COMP_LZORLE \
-        CONFIG_ZRAM_DEF_COMP_LZ4 \
-        CONFIG_ZRAM_DEF_COMP_LZO
+          CONFIG_ZRAM_DEF_COMP_LZORLE \
+          CONFIG_ZRAM_DEF_COMP_LZO \
+          CONFIG_ZRAM_DEF_COMP_LZ4 \
+          CONFIG_ZRAM_DEF_COMP_ZSTD
+        kconfig enable \
+          CONFIG_ZSMALLOC CONFIG_ZRAM \
+          "CONFIG_CRYPTO_$CRYPTO" "CONFIG_ZRAM_DEF_COMP_$COMP"
+
+        echo "ZRAM configured: $ZRAM_COMPRESSOR"
+
+        # Check
+        grep -E '^CONFIG_(ZRAM|ZSMALLOC|ZRAM_DEF_COMP)=' .config
         
     - name: Install ${{ inputs['kernel-variant'] }}
       if: ${{ inputs['kernel-variant'] != 'CLEAN' }}
