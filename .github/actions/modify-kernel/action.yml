@@ -4,6 +4,8 @@ description: Modify Kernel
 inputs:
   disable-securities:
     description: "Disable Samsung Securities"
+  enable-zstd:
+    description: "Enable ZSTD as default zram algorythm"
   kernel-variant:
     description: "Kernel variant"
   enable-susfs:
@@ -58,6 +60,22 @@ runs:
           CONFIG_FIVE \
           CONFIG_PROCA
 
+    - name: Enable ZSTD zram algorythm
+      if: ${{ inputs['enable-zstd'] }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/helpers.sh"
+
+        kconfig enable \
+        CONFIG_ZRAM \
+        CONFIG_ZRAM_DEF_COMP_ZSTD
+        
+        kconfig disable \
+        CONFIG_ZRAM_DEF_COMP_LZORLE \
+        CONFIG_ZRAM_DEF_COMP_LZ4 \
+        CONFIG_ZRAM_DEF_COMP_LZO
+        
     - name: Install ${{ inputs['kernel-variant'] }}
       if: ${{ inputs['kernel-variant'] != 'CLEAN' }}
       shell: bash
