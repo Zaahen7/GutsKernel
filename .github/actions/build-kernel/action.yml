@@ -67,6 +67,8 @@ runs:
         
         if [[ "${{ inputs['lto-mode'] }}" == "Full" ]]; then
           LTO=full make s5e8835-a35xjvxx_defconfig
+          # Check
+          grep -E '^CONFIG_(ZRAM|ZSMALLOC|ZRAM_DEF_COMP)=' .config
           LTO=full make -j"$(nproc)" Image
         elif [[ "${{ inputs['lto-mode'] }}" == "Thin" ]]; then
           LTO=thin make s5e8835-a35xjvxx_defconfig
