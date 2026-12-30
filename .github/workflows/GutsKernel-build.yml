@@ -69,10 +69,15 @@ on:
         type: boolean
         default: true
 
-      enable-zstd:
-        description: "Enables ZSTD"
-        type: boolean
-        default: true
+      zram-config:
+        description: "Configure ZRAM compression algorithm"
+        type: choice
+        options:
+          - lz4
+          - lzo-rle
+          - zstd
+          - lzo
+        default: lzo-rle
 
       kernel-patches:
         description: "Apply kernel optimization patches"
@@ -212,7 +217,7 @@ jobs:
         uses: ./.github/actions/modify-kernel
         with:
           disable-securities: ${{ inputs['disable-securities'] }}
-          enable-zstd: ${{ inputs['enable-zstd'] }}
+          zram-config: ${{ inputs['zram-config'] }}
           apply-kpatches: ${{ inputs['kernel-patches'] }}
           kernel-variant: ${{ matrix.variant }}
           enable-susfs: ${{ inputs['susfs'] }}
