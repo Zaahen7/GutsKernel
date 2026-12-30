@@ -69,6 +69,11 @@ on:
         type: boolean
         default: true
 
+      enable-zstd:
+        description: "Enables ZSTD"
+        type: boolean
+        default: true
+
       kernel-patches:
         description: "Apply kernel optimization patches"
         type: boolean
@@ -207,6 +212,7 @@ jobs:
         uses: ./.github/actions/modify-kernel
         with:
           disable-securities: ${{ inputs['disable-securities'] }}
+          enable-zstd: ${{ inputs['enable-zstd'] }}
           apply-kpatches: ${{ inputs['kernel-patches'] }}
           kernel-variant: ${{ matrix.variant }}
           enable-susfs: ${{ inputs['susfs'] }}
