@@ -1,0 +1,22 @@
+diff --git a/kernel/module.c b/kernel/module.c
+index 5f55543c0..cb325d541 100644
+--- a/kernel/module.c
++++ b/kernel/module.c
+@@ -4142,6 +4142,17 @@ static int load_module(struct load_info *info, const char __user *uargs,
+ 		goto free_copy;
+ 	}
+ 
++	/*
++	 * Stock vendor_boot still lists zsmalloc.ko and zram.ko. When they are
++	 * built in, report success so first-stage init does not abort.
++	 */
++	if ((IS_BUILTIN(CONFIG_ZRAM) && !strcmp(info->name, "zram")) ||
++	    (IS_BUILTIN(CONFIG_ZSMALLOC) && !strcmp(info->name, "zsmalloc"))) {
++		pr_info("%s is built in, skipping module load\n", info->name);
++		free_copy(info);
++		return 0;
++	}
++
+ 	err = rewrite_section_headers(info, flags);
+ 	if (err)
+ 		goto free_copy;
