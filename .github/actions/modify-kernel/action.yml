@@ -63,7 +63,7 @@ runs:
     - name: Configure ZRAM compression algorithm
       env:
         ZRAM_COMPRESSOR: "${{ inputs.zram_compressor }}"
-        ZRAM_PATCH: "${{ github.action_path }}/zram-default-compressor.patch"
+        ZRAM_PATCH: "${{ github.action_path }}/zram-builtin.patch"
       shell: bash
       run: |
         set -euo pipefail
