@@ -89,6 +89,11 @@ on:
         type: boolean
         default: true
 
+      reflex-integration:
+        description: "Integrate Reflex into Schedutil"
+        type: boolean
+        default: false
+
       bore-sched:
         description: "Enable Bore Scheduler (TEST)"
         type: boolean
@@ -221,6 +226,7 @@ jobs:
           apply-kpatches: ${{ inputs['kernel-patches'] }}
           kernel-variant: ${{ matrix.variant }}
           enable-susfs: ${{ inputs['susfs'] }}
+          enable-reflex: ${{ inputs['reflex-integration'] }}
           enable-bore: ${{ inputs['bore-sched'] }}
           enable-bbg: ${{ inputs['bbg'] }}
           enable-netsch: ${{ inputs['netsch'] }}
