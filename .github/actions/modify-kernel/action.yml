@@ -12,6 +12,8 @@ inputs:
     description: "Enable SUSFS"
   apply-kpatches:
     description: "Apply optimization patches"
+  enable-reflex:
+    description: "Integrate Reflex into Schedutil"
   enable-bore:
     description: "Enable BORE scheduler"
   enable-bbg:
@@ -299,6 +301,20 @@ runs:
           apply_patch "$patch"
         done
 
+    - name: Integrate REFLEX into Schedutil
+      if: ${{ inputs['enable-reflex'] == 'true' }}
+      shell: bash
+      env:
+        REFLEX_PATCH: "${{ github.action_path }}/schedutil-reflex-a356e-5.15-ems.patch"
+      run: |
+        set -euo pipefail
+        source "$GITHUB_ACTION_PATH/helpers.sh"
+
+        cd "$KERNEL_DIR"
+        apply_patch "$REFLEX_PATCH"
+
+        kconfig enable CONFIG_CPU_FREQ_GOV_REFLEX
+        
     - name: Enable BORE Scheduler
       if: ${{ inputs['enable-bore'] == 'true' }}
       shell: bash
